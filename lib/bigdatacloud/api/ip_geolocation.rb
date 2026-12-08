@@ -5,6 +5,7 @@ module BigDataCloud
     # IP Geolocation package. Twelve keyed endpoints.
     class IpGeolocation
       include Request
+      include SafeInspect
 
       def initialize(http)
         @http = http
@@ -68,7 +69,7 @@ module BigDataCloud
         fetch("network-by-ip", "ip" => ip, "localityLanguage" => locality_language)
       end
 
-      # Time zone for an IANA identifier such as "Australia/Sydney".
+      # Time zone for an IANA identifier such as "Australia/Adelaide".
       def get_timezone_by_iana_id(time_zone_id, utc_reference: nil)
         fetch(
           "timezone-info",

@@ -38,7 +38,7 @@ Set `BIGDATACLOUD_API_KEY` in the environment, or pass the key to `BigDataCloud:
 
 Do not put the key in browser or mobile code. The keyed API is server-side only. For browsers and apps, use the keyless client-side libraries listed on the [free API page](https://www.bigdatacloud.com/free-api) and the [SDK page](https://www.bigdatacloud.com/docs/sdks).
 
-The default base URL is `https://api-bdc.net`, the default timeout is 30 seconds, and idempotent GETs are tried at most three times (the first attempt plus up to two retries) on network errors and HTTP 500, 502, 503 and 504. Pass `base_url:`, `timeout:` and `max_retries:` to the constructor to change them. One client keeps its HTTP connection open; call `close` when you are finished with it.
+The default base URL is `https://api-bdc.net`. It must be https. http is allowed only for a loopback host (`localhost`, `127.0.0.1` or `[::1]`). The default timeout is 30 seconds and covers the whole attempt, including the response body. Idempotent GETs are tried at most three times (the first attempt plus up to two retries) on network errors and any HTTP 5xx. HTTP 429 and other 4xx responses are not retried. Pass `base_url:`, `timeout:` and `max_retries:` to the constructor to change them. One client keeps its HTTP connection open and runs one request at a time, so sharing it across threads is safe. Call `close` when you are finished with it.
 
 ## All endpoints
 
@@ -116,9 +116,9 @@ puts "#{place.locality}, #{place.country_name}"
 | `QuotaExceeded` | HTTP 403 and the description contains both "monthly" and "reached" |
 | `AccessDenied` | Any other HTTP 403 |
 | `NotFound` | HTTP 404 |
-| `InvalidRequest` | HTTP 400, 401 or 405, including an IP address the server rejects |
-| `Server` | HTTP 5xx after retries, or a success body that is not JSON |
-| `Network` | The connection failed or timed out |
+| `InvalidRequest` | HTTP 400, 401, 405, 429 and any other 4xx except 403 and 404, including an IP address the server rejects |
+| `Server` | Any HTTP 5xx after retries; an unexpected redirect (HTTP 3xx), which is not retried and does not forward the API key; or a 2xx body that is empty, `null` or not JSON |
+| `Network` | The connection failed, or the whole attempt timed out |
 
 ```ruby
 begin
@@ -141,8 +141,6 @@ geo.extra["zzUnknownFutureField"]
 geo.country.extra["someFutureField"]
 ```
 
-For a path under `/data/` that the client does not wrap yet, call `client.request("/data/ip-geolocation", "ip" => "54.91.86.70")`. It returns the parsed JSON.
-
 ## Versioning and changelog
 
 This repository is version 2.0.0. The badge above shows the latest version published to RubyGems, which can lag this repository until a release is approved. Versions follow [semantic versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md).
@@ -164,7 +162,7 @@ bundle install
 ruby -c lib/bigdatacloud.rb
 gem build bigdatacloud.gemspec
 bundle exec ruby -Ilib spec/sdk_spec.rb
-python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs README.md --docs samples --docs spec
+python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs README.md --docs samples --docs spec --docs CHANGELOG.md
 ```
 
 Live tests call the API and are skipped unless `BIGDATACLOUD_API_KEY` is set. Publishing is a separate workflow that runs only when a `v*` tag is pushed, and only after the GitHub `release` environment is approved. Do not publish from a local checkout.

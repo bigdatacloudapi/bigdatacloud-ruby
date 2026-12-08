@@ -5,6 +5,7 @@ module BigDataCloud
     # Reverse geocoding package. Three keyed endpoints.
     class ReverseGeocoding
       include Request
+      include SafeInspect
 
       def initialize(http)
         @http = http

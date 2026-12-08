@@ -3,8 +3,10 @@
 module BigDataCloud
   # Official Ruby client for the BigDataCloud keyed APIs.
   #
-  # Create one client and reuse it. The key is read from BIGDATACLOUD_API_KEY
-  # or passed to the constructor, then sent in the x-bdc-key header.
+  # Create one client and reuse it. Calls are safe from several threads, and
+  # each client runs one request at a time. The key is read from
+  # BIGDATACLOUD_API_KEY or passed to the constructor, then sent in the
+  # x-bdc-key header.
   #
   # @example
   #   client = BigDataCloud::Client.from_environment
@@ -34,6 +36,19 @@ module BigDataCloud
       @network_engineering = Api::NetworkEngineering.new(transport)
     end
 
+    # Prints the base URL, timeout and retry budget. The API key is omitted.
+    def inspect
+      if @http.is_a?(HttpClient)
+        "#<#{self.class} base_url=#{@http.base_url.inspect} timeout=#{@http.timeout} max_retries=#{@http.max_retries}>"
+      else
+        "#<#{self.class}>"
+      end
+    end
+
+    def pretty_print(printer)
+      printer.text(inspect)
+    end
+
     # Builds a client from the BIGDATACLOUD_API_KEY environment variable.
     def self.from_environment(**options)
       key = ENV.fetch("BIGDATACLOUD_API_KEY", nil)
@@ -42,12 +57,6 @@ module BigDataCloud
       end
 
       new(key, **options)
-    end
-
-    # Low-level GET for a path under /data/ that this client does not wrap yet.
-    # Returns the parsed JSON without dropping unknown fields.
-    def request(path, params = {})
-      @http.get(path, params)
     end
 
     # Closes the kept-alive connection.

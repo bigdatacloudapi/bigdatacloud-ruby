@@ -5,6 +5,7 @@ module BigDataCloud
     # Phone and email verification. Three keyed endpoints.
     class Verification
       include Request
+      include SafeInspect
 
       def initialize(http)
         @http = http

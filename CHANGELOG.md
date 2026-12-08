@@ -13,9 +13,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Optional parameters that the public API documents and this client previously omitted: `utc_reference`, `peers_cap`, `bogons_only`, `sort`, `order`, `depth_limit`, `subnets_batch_size` and `subnets_offset`.
 - Nullable `is_anycast` on hazard reports. A missing value stays `nil`.
 - `raw` and `extra` on every response object, including nested objects, so a field added by the API is readable before a gem release models it.
-- `client.request` for any GET path under `/data/`.
 - Typed error kinds: `Configuration`, `InvalidKey`, `QuotaExceeded`, `AccessDenied`, `NotFound`, `InvalidRequest`, `Server` and `Network`.
-- Retries for idempotent GETs on network errors and HTTP 500, 502, 503 and 504, with exponential back-off and jitter. `max_retries` defaults to 2.
+- Retries for idempotent GETs on network errors and any HTTP 5xx, with exponential back-off and jitter. `max_retries` defaults to 2, so a call makes at most three attempts. HTTP 429 and other 4xx responses are not retried.
 - Client-side checks for latitude, longitude, empty required strings, and `batch_size` / `peers_cap` / `subnets_batch_size` upper bounds.
 - GitHub Actions CI for Ruby 3.3, 3.4 and 4.0, plus a release workflow that publishes only from the protected `release` environment.
 
@@ -35,9 +34,18 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `NetworkEngineering#get_asn_info_extended` is an alias of `get_asn_info_full`.
 - `get_bgp_prefixes` keyword `ipv4:` is an alias of `isv4:`.
 
+### Breaking
+
+- Removed `Client#request`. The gem covers exactly the 26 public endpoints.
+- The model classes are removed (`Models::Base`, `GeoPoint`, `Location`, `Network`, `Carrier`, `Currency` and others).
+- Missing array fields now return `nil` instead of `[]`.
+- Argument checks now raise `ConfigurationError` instead of `ArgumentError`, and `ConfigurationError` is not an `ArgumentError`.
+- `HttpClient::BASE_URL` and `TIMEOUT` are removed, and `HttpClient#get` now takes a `/data/` path.
+- `Error#status_code` and `#response_body` now default to `nil` instead of `0` and `""`.
+
 ### Removed
 
-- `get_all_countries`. The countries list was not a public endpoint (`/data/countries`).
+- `get_all_countries`.
 - Typed hazard fields that are not in the public API: `is_known_as_datacenter`, `is_known_as_bot` and `is_blacklisted_aa_tools`. If a response ever includes them, they remain available on `raw` and `extra`.
 
 ### Security
@@ -52,6 +60,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - HTTP 401 is `InvalidRequest`.
 - Surrounding whitespace on an API key is removed before the key is sent.
 - IPv6 network address counts stay exact integers when they are larger than 64 bits.
+- An interrupted request, or a client used after `fork`, cannot return another request's response.
+- The timeout covers the whole attempt, including reading the response body.
+- `inspect` and `pretty_print` omit the API key. Error text replaces the key with `[redacted]`.
 
 ## [1.0.1] - 2026-07-30
 

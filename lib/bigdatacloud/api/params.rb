@@ -9,7 +9,10 @@ module BigDataCloud
       def compact(params)
         params.each_with_object({}) do |(key, value), out|
           next if value.nil?
-          next if value.is_a?(String) && value.strip.empty?
+          if value.is_a?(String)
+            value = value.strip if key.to_s == "ip"
+            next if value.strip.empty?
+          end
 
           out[key] = value
         end
@@ -47,13 +50,22 @@ module BigDataCloud
         unless value.is_a?(Integer)
           raise ConfigurationError, "#{name} must be an integer"
         end
-        if min && value < min
+        if !min.nil? && value < min
           raise ConfigurationError, "#{name} must be at least #{min}"
         end
-        if max && value > max
+        if !max.nil? && value > max
           raise ConfigurationError, "#{name} must be at most #{max}"
         end
         value
+      end
+
+      def one_of!(value, name, allowed)
+        return nil if value.nil?
+
+        text = value.to_s
+        return text if allowed.include?(text)
+
+        raise ConfigurationError, "#{name} must be one of #{allowed.join(', ')}"
       end
 
       def boolean!(value, name)
@@ -61,6 +73,17 @@ module BigDataCloud
         return value if value == true || value == false
 
         raise ConfigurationError, "#{name} must be a boolean"
+      end
+    end
+
+    # inspect and pretty_print must not walk @http, which holds the API key.
+    module SafeInspect
+      def inspect
+        "#<#{self.class}>"
+      end
+
+      def pretty_print(printer)
+        printer.text(inspect)
       end
     end
 

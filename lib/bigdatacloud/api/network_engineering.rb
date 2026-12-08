@@ -5,6 +5,7 @@ module BigDataCloud
     # Network Engineering package. Eight keyed endpoints.
     class NetworkEngineering
       include Request
+      include SafeInspect
 
       PEER_BATCH_MAX = 50
       LIST_BATCH_MAX = 1000
@@ -66,8 +67,8 @@ module BigDataCloud
           "asn-rank-list",
           "batchSize" => Params.integer!(batch_size, "batchSize", min: 0, max: LIST_BATCH_MAX),
           "offset" => Params.integer!(offset, "offset", min: 0),
-          "sort" => sort,
-          "order" => order,
+          "sort" => Params.one_of!(sort, "sort", %w[rank asn asnNumeric organisation countryCode]),
+          "order" => Params.one_of!(order, "order", %w[asc desc]),
           "localityLanguage" => locality_language
         )
       end
@@ -91,8 +92,11 @@ module BigDataCloud
           "bogonsOnly" => Params.boolean!(bogons_only, "bogonsOnly"),
           "batchSize" => Params.integer!(batch_size, "batchSize", min: 0, max: LIST_BATCH_MAX),
           "offset" => Params.integer!(offset, "offset", min: 0),
-          "sort" => sort,
-          "order" => order,
+          "sort" => Params.one_of!(
+            sort, "sort",
+            %w[bgpPrefix bgpPrefixNetworkAddress bgpPrefixLastAddress registryStatus isBogon isAnnounced carriers]
+          ),
+          "order" => Params.one_of!(order, "order", %w[asc desc]),
           "localityLanguage" => locality_language
         )
       end
@@ -108,7 +112,7 @@ module BigDataCloud
         fetch(
           "network-by-cidr",
           "cidr" => Params.required!(cidr, "cidr"),
-          "depthLimit" => Params.integer!(depth_limit, "depthLimit", min: 0),
+          "depthLimit" => Params.integer!(depth_limit, "depthLimit", min: 1),
           "localityLanguage" => locality_language,
           "subnetsBatchSize" => Params.integer!(subnets_batch_size, "subnetsBatchSize", min: 0, max: SUBNET_BATCH_MAX),
           "subnetsOffset" => Params.integer!(subnets_offset, "subnetsOffset", min: 0)
@@ -121,8 +125,8 @@ module BigDataCloud
           "tor-exit-nodes-list",
           "batchSize" => Params.integer!(batch_size, "batchSize", min: 0, max: LIST_BATCH_MAX),
           "offset" => Params.integer!(offset, "offset", min: 0),
-          "sort" => sort,
-          "order" => order,
+          "sort" => Params.one_of!(sort, "sort", %w[ip countryCode countryName carriers]),
+          "order" => Params.one_of!(order, "order", %w[asc desc]),
           "localityLanguage" => locality_language
         )
       end

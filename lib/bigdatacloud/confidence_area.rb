@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module BigDataCloud
   # Helper for working with confidence area point arrays.
   #
@@ -13,8 +15,8 @@ module BigDataCloud
   module ConfidenceArea
     # Splits a flat confidence area point list into individual closed polygon rings.
     #
-    # @param points [Array<Models::GeoPoint>] Raw confidence_area from the API.
-    # @return [Array<Array<Models::GeoPoint>>] Array of closed polygon rings.
+    # @param points [Array] Raw confidence_area points, each with latitude and longitude.
+    # @return [Array<Array>] Closed polygon rings.
     def self.split_into_polygons(points)
       return [] if points.nil? || points.empty?
 

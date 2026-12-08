@@ -9,8 +9,8 @@ module BigDataCloud
     # and a missing number is never turned into zero. Keys the schema does not
     # list are kept on +extra+, and the parsed object is kept on +raw+.
     class Response
-      SNAKE_CACHE = {}
-      SPEC_CACHE = {}
+      SNAKE_CACHE = {}.compare_by_identity
+      SPEC_CACHE = {}.compare_by_identity
 
       def self.camel_to_snake(name)
         name.to_s
@@ -21,15 +21,27 @@ module BigDataCloud
       end
 
       def self.snakes_for(fields)
-        SNAKE_CACHE[fields.object_id] ||= Array(fields).each_with_object({}) do |field, map|
+        SNAKE_CACHE[fields] ||= Array(fields).each_with_object({}) do |field, map|
           map[camel_to_snake(field["name"])] = field["name"]
         end.freeze
       end
 
       def self.specs_for(fields)
-        SPEC_CACHE[fields.object_id] ||= Array(fields).each_with_object({}) do |field, map|
+        SPEC_CACHE[fields] ||= Array(fields).each_with_object({}) do |field, map|
           map[field["name"]] = field
         end.freeze
+      end
+
+      def self.prepare_fields!(fields)
+        list = Array(fields)
+        return if list.empty?
+
+        snakes_for(list)
+        specs_for(list)
+        list.each do |field|
+          nested = field.is_a?(Hash) ? field["fields"] : nil
+          prepare_fields!(nested) if nested
+        end
       end
 
       def initialize(data, fields)
@@ -42,6 +54,24 @@ module BigDataCloud
       end
 
       attr_reader :raw, :extra
+
+      # The parsed JSON object this response was built from.
+      def to_h
+        @raw
+      end
+
+      def ==(other)
+        other.is_a?(Response) && other.raw == @raw
+      end
+
+      # The schema caches are large. Show the payload instead.
+      def inspect
+        "#<#{self.class.name} raw=#{@raw.inspect}>"
+      end
+
+      def pretty_print(printer)
+        printer.text(inspect)
+      end
 
       # Reads a documented field by its wire name, or an unknown key from +extra+.
       def [](key)
@@ -99,5 +129,9 @@ module BigDataCloud
         end
       end
     end
+
+    Catalog::FIELDS.each_value { |fields| Response.prepare_fields!(fields) }
+    Response::SNAKE_CACHE.freeze
+    Response::SPEC_CACHE.freeze
   end
 end

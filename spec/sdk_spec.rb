@@ -7,7 +7,9 @@
 
 require "json"
 require "minitest/autorun"
+require "pp"
 require "socket"
+require "timeout"
 require "uri"
 require "webrick"
 require "bigdatacloud"
@@ -350,9 +352,11 @@ class SdkTest < Minitest::Test
     assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_bgp_prefixes(batch_size: 1001) }
     assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_networks_by_cidr(BigDataCloud::EXAMPLE_CIDR, subnets_batch_size: 21) }
     assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_asn_info_full(BigDataCloud::EXAMPLE_ASN, peers_cap: 51) }
-    assert_raises(BigDataCloud::ConfigurationError) { client.request("/graphql/ip-geolocation") }
-    assert_raises(BigDataCloud::ConfigurationError) { client.request("/data/../secret") }
-    assert_raises(BigDataCloud::ConfigurationError) { client.request("/data/ip-geolocation", "key" => "nope") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_networks_by_cidr(BigDataCloud::EXAMPLE_CIDR, depth_limit: 0) }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_asn_rank_list(sort: "nope") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_asn_rank_list(order: "sideways") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_bgp_prefixes(sort: "rank") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_tor_exit_nodes(sort: "rank") }
   end
 
   def test_coordinates_at_the_edges_are_accepted
@@ -398,9 +402,10 @@ class SdkTest < Minitest::Test
       error = assert_raises(BigDataCloud::Error) { client_for(base).ip_geolocation.get }
       assert_equal "InvalidKey", error.kind
       refute_includes error.message, KEY
+      refute_includes error.message, KEY[0, 4]
       refute_includes error.description, KEY
       refute_includes error.response_body, KEY
-      assert_includes error.message, "test…"
+      assert_includes error.message, "[redacted]"
     end
   end
 
@@ -556,34 +561,23 @@ class SdkTest < Minitest::Test
     refute_includes error.message, KEY
   end
 
-  def test_escape_hatch_returns_raw_json
-    body = File.read(File.join(FIXTURES, "user-risk.json"))
-    with_server(->(_n, _req) { [200, body] }) do |base, captured|
-      payload = client_for(base).request("/data/user-risk", "ip" => BigDataCloud::EXAMPLE_IP)
-      assert_equal JSON.parse(body), payload
-      assert_equal KEY, captured.fetch(0)[:api_key]
-      assert_equal "/data/user-risk", captured.fetch(0)[:path]
-      assert_equal({ "ip" => BigDataCloud::EXAMPLE_IP }, query_hash(captured.fetch(0)[:query]))
-    end
-  end
-
   def test_deprecated_aliases_call_the_canonical_endpoint
     body = File.read(File.join(FIXTURES, "asn-info-full.json"))
     previous = Warning[:deprecated]
     Warning[:deprecated] = true
     with_server(->(_n, _req) { [200, body] }) do |base, captured|
-      _out, err = capture_io do
+      _out, err = (capture_io do
         client_for(base).network_engineering.get_asn_info_extended(BigDataCloud::EXAMPLE_ASN)
-      end
+      end)
       assert_match(/deprecated/, err)
       assert_equal "/data/asn-info-full", captured.fetch(0)[:path]
     end
 
     prefix_body = File.read(File.join(FIXTURES, "prefixes-list.json"))
     with_server(->(_n, _req) { [200, prefix_body] }) do |base, captured|
-      _out, err = capture_io do
+      _out, err = (capture_io do
         client_for(base).network_engineering.get_bgp_prefixes(BigDataCloud::EXAMPLE_ASN, ipv4: false)
-      end
+      end)
       assert_match(/isv4/, err)
       assert_equal "false", query_hash(captured.fetch(0)[:query])["isv4"]
     end
@@ -679,7 +673,329 @@ class SdkTest < Minitest::Test
     refute_includes error.message, "not-a-real-key"
   end
 
+  def test_configuration_error_is_not_an_argument_error
+    refute_operator BigDataCloud::ConfigurationError, :<, ArgumentError
+    error = BigDataCloud::Error.new("down", kind: "Server")
+    assert_nil error.status_code
+    assert_nil error.response_body
+  end
+
+  def test_base_url_must_be_https_except_on_loopback
+    assert_raises(BigDataCloud::ConfigurationError) { BigDataCloud::Client.new(KEY, base_url: "http://example.com") }
+    assert_raises(BigDataCloud::ConfigurationError) { BigDataCloud::Client.new(KEY, base_url: "ftp://127.0.0.1") }
+    BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:9", timeout: 1, max_retries: 0).close
+    BigDataCloud::Client.new(KEY, base_url: "http://localhost:9", timeout: 1, max_retries: 0).close
+    BigDataCloud::Client.new(KEY, base_url: "http://[::1]:9", timeout: 1, max_retries: 0).close
+    BigDataCloud::Client.new(KEY, base_url: "https://api-bdc.net").close
+  end
+
+  def test_api_key_rejects_characters_outside_printable_ascii
+    ["bad key", "bad\nkey", "bad\u00e9key"].each do |secret|
+      error = assert_raises(BigDataCloud::ConfigurationError) { BigDataCloud::Client.new(secret) }
+      refute_includes error.message, secret
+      refute_includes error.message, secret.strip
+    end
+  end
+
+  def test_inspect_and_pretty_print_omit_the_api_key
+    client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:9", timeout: 1, max_retries: 0)
+    printed = +"#{client.inspect}\n"
+    PP.pp(client, printed)
+    [client, client.ip_geolocation, client.reverse_geocoding, client.verification, client.network_engineering].each do |object|
+      refute_includes object.inspect, KEY
+      PP.pp(object, printed)
+    end
+    refute_includes printed, KEY
+  ensure
+    client&.close
+  end
+
+  def test_optional_ip_is_stripped_and_small_coordinates_are_plain_decimals
+    body = File.read(File.join(FIXTURES, "user-risk.json"))
+    with_server(->(_n, _req) { [200, body] }) do |base, captured|
+      client_for(base).ip_geolocation.get(ip: "  #{BigDataCloud::EXAMPLE_IP}  ")
+      assert_equal BigDataCloud::EXAMPLE_IP, query_hash(captured.fetch(0)[:query])["ip"]
+    end
+    place = File.read(File.join(FIXTURES, "reverse-geocode.json"))
+    with_server(->(_n, _req) { [200, place] }) do |base, captured|
+      client_for(base).reverse_geocoding.reverse_geocode(0.00001, 0)
+      query = query_hash(captured.fetch(0)[:query])
+      assert_equal "0.00001", query["latitude"]
+      refute_includes query["latitude"], "e"
+    end
+  end
+
+  def test_response_inspect_to_h_and_equality
+    data = JSON.parse(File.read(File.join(FIXTURES, "user-risk.json")))
+    model = BigDataCloud::Models.build("user-risk", data)
+    assert_equal data, model.to_h
+    assert_equal model, BigDataCloud::Models.build("user-risk", data)
+    refute_includes model.inspect, "snakes"
+    assert_operator model.inspect.bytesize, :<, 10_000
+  end
+
+  def test_empty_null_and_non_json_success_bodies_are_server_errors
+    ["", "null", "not-json"].each do |body|
+      with_server(->(*) { [200, body] }) do |base, _captured|
+        error = assert_raises(BigDataCloud::Error) { client_for(base).ip_geolocation.get }
+        assert_equal "Server", error.kind, body.inspect
+        assert_equal 200, error.status_code
+      end
+    end
+  end
+
+  def test_501_and_520_are_retried_three_times_and_429_is_not
+    [501, 520].each do |status|
+      with_server(->(*) { [status, '{"description":"no"}'] }) do |base, captured|
+        error = assert_raises(BigDataCloud::Error) do
+          client_for(base, max_retries: BigDataCloud::HttpClient::DEFAULT_MAX_RETRIES, sleeper: ->(_seconds) {}).ip_geolocation.get
+        end
+        assert_equal "Server", error.kind
+        assert_equal status, error.status_code
+        assert_equal 3, captured.length
+      end
+    end
+
+    with_server(->(*) { [429, '{"description":"slow down"}'] }) do |base, captured|
+      error = assert_raises(BigDataCloud::Error) do
+        client_for(base, max_retries: BigDataCloud::HttpClient::DEFAULT_MAX_RETRIES, sleeper: ->(_seconds) {}).ip_geolocation.get
+      end
+      assert_equal "InvalidRequest", error.kind
+      assert_equal 429, error.status_code
+      assert_equal 1, captured.length
+    end
+  end
+
+  def test_the_default_retry_budget_is_three_attempts
+    with_server(->(*) { [500, '{"description":"down"}'] }) do |base, captured|
+      client = BigDataCloud::Client.new(KEY, base_url: base, timeout: 2, sleeper: ->(_seconds) {})
+      @open_clients << client
+      error = assert_raises(BigDataCloud::Error) { client.ip_geolocation.get }
+      assert_equal "Server", error.kind
+      assert_equal 3, captured.length
+    end
+  end
+
+  def test_a_redirect_is_not_followed_and_the_key_is_not_forwarded
+    other = TCPServer.new("127.0.0.1", 0)
+    other_port = other.addr[1]
+    other_hits = Queue.new
+    other_thread = Thread.new do
+      sock = other.accept
+      other_hits << read_headers(sock)
+      sock.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+    rescue IOError, SystemCallError
+      nil
+    end
+    origin = TCPServer.new("127.0.0.1", 0)
+    origin_port = origin.addr[1]
+    origin_hits = Queue.new
+    origin_thread = Thread.new do
+      sock = origin.accept
+      origin_hits << read_headers(sock)
+      target = "http://localhost:#{other_port}/data/ip-geolocation"
+      sock.write("HTTP/1.1 302 Found\r\nLocation: #{target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    rescue IOError, SystemCallError
+      nil
+    end
+    client = nil
+    begin
+      client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:#{origin_port}", timeout: 2, max_retries: 2, sleeper: ->(_seconds) {})
+      error = assert_raises(BigDataCloud::Error) { client.ip_geolocation.get }
+      assert_equal "Server", error.kind
+      assert_equal "unexpected redirect", error.message
+      assert_equal 302, error.status_code
+      assert_equal 1, origin_hits.size
+      assert_includes origin_hits.pop, KEY
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.3
+      sleep 0.01 while other_hits.empty? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+      assert_equal 0, other_hits.size
+    ensure
+      client&.close
+      origin.close
+      other.close
+      origin_thread.join(1)
+      other_thread.join(1)
+    end
+  end
+
+  def test_a_slow_body_cannot_outrun_the_timeout
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    thread = Thread.new do
+      sock = server.accept
+      read_headers(sock)
+      sock.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 40\r\nConnection: close\r\n\r\n")
+      40.times do
+        sleep 0.25
+        sock.write("x")
+      end
+    rescue IOError, SystemCallError
+      nil
+    end
+    client = nil
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    begin
+      client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:#{port}", timeout: 0.4, max_retries: 0)
+      error = assert_raises(BigDataCloud::Error) { client.ip_geolocation.get }
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      assert_equal "Network", error.kind
+      assert_operator elapsed, :<, 2
+    ensure
+      client&.close
+      server.close
+      thread.join(1)
+    end
+  end
+
+  def test_an_interrupted_request_does_not_leak_into_the_next_call
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    thread = Thread.new do
+      2.times do |index|
+        sock = server.accept
+        read_headers(sock)
+        sleep 0.3 if index.zero?
+        body = %({"risk":"response-#{index}"})
+        sock.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
+      rescue IOError, SystemCallError
+        nil
+      end
+    end
+    client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:#{port}", timeout: 2, max_retries: 0)
+    begin
+      assert_raises(Timeout::Error) { Timeout.timeout(0.1) { client.ip_geolocation.get_user_risk } }
+      model = client.ip_geolocation.get_user_risk
+      assert_equal "response-1", model.raw["risk"]
+    ensure
+      client.close
+      server.close
+      thread.join(2)
+    end
+  end
+
+  def test_killing_a_request_does_not_leak_into_the_next_call
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    thread = Thread.new do
+      2.times do |index|
+        sock = server.accept
+        read_headers(sock)
+        sleep 0.3 if index.zero?
+        body = %({"risk":"response-#{index}"})
+        sock.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
+      rescue IOError, SystemCallError
+        nil
+      end
+    end
+    client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:#{port}", timeout: 2, max_retries: 0)
+    worker = nil
+    begin
+      worker = Thread.new { client.ip_geolocation.get_user_risk }
+      sleep 0.05
+      worker.kill
+      worker.join
+      model = client.ip_geolocation.get_user_risk
+      assert_equal "response-1", model.raw["risk"]
+    ensure
+      worker&.kill
+      client.close
+      server.close
+      thread.join(2)
+    end
+  end
+
+  def test_a_forked_client_does_not_share_responses
+    server_read, server_write = IO.pipe
+    server_pid = fork do
+      server_read.close
+      server = TCPServer.new("127.0.0.1", 0)
+      server_write.puts(server.addr[1])
+      server_write.close
+      loop do
+        sock = server.accept
+        Thread.new(sock) do |client_sock|
+          loop do
+            headers = read_headers(client_sock)
+            break if headers.nil?
+
+            token = "none"
+            headers.each_line do |line|
+              next unless line.start_with?("GET ")
+
+              query = line.split(" ", 3)[1].to_s.split("?", 2)[1].to_s
+              pair = URI.decode_www_form(query).to_h
+              token = pair["ip"] if pair["ip"]
+            end
+            body = JSON.generate("echo" => token)
+            client_sock.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{body.bytesize}\r\nConnection: keep-alive\r\n\r\n#{body}")
+          end
+        rescue IOError, SystemCallError
+          nil
+        ensure
+          client_sock.close rescue nil
+        end
+      end
+    rescue IOError, SystemCallError
+      exit! 0
+    end
+    server_write.close
+    port = server_read.gets.to_i
+    server_read.close
+    client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:#{port}", timeout: 2, max_retries: 0)
+    client.ip_geolocation.get_user_risk(ip: "parent")
+    children = 4.times.map do |child_index|
+      fork do
+        ok = 5.times.all? do |call_index|
+          token = "c#{child_index}m#{call_index}"
+          client.ip_geolocation.get_user_risk(ip: token).raw["echo"] == token
+        end
+        exit!(ok ? 0 : 1)
+      end
+    end
+    codes = children.map { |child| Process.wait2(child).last.exitstatus }
+    assert_equal [0, 0, 0, 0], codes
+  ensure
+    client&.close
+    if server_pid
+      Process.kill("TERM", server_pid)
+      Process.wait(server_pid)
+    end
+  end
+
+  def test_a_malformed_status_line_is_a_server_error
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    thread = Thread.new do
+      sock = server.accept
+      read_headers(sock)
+      sock.write("NOT HTTP\r\n\r\n")
+    rescue IOError, SystemCallError
+      nil
+    end
+    client = nil
+    begin
+      client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:#{port}", timeout: 2, max_retries: 0)
+      error = assert_raises(BigDataCloud::Error) { client.ip_geolocation.get }
+      assert_equal "Server", error.kind
+      refute_includes error.message, KEY
+    ensure
+      client&.close
+      server.close
+      thread.join(1)
+    end
+  end
+
   private
+
+  def read_headers(sock)
+    headers = +""
+    while (line = sock.gets)
+      headers << line
+      break if line == "\r\n"
+    end
+    headers.empty? ? nil : headers
+  end
 
   def point(latitude, longitude)
     Struct.new(:latitude, :longitude).new(latitude, longitude)
