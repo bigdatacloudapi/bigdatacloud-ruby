@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Monday 20:00 UTC.
+    - cron: "0 20 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.3", "3.4", "4.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - name: Syntax check
+        run: find lib spec samples -name '*.rb' -print0 | xargs -0 -n1 ruby -c
+      - name: Build
+        run: gem build bigdatacloud.gemspec
+      - name: Mocked tests
+        run: bundle exec ruby -Ilib spec/sdk_spec.rb
+        env:
+          # Live tests stay skipped. The live job is the only place the secret is set.
+          BIGDATACLOUD_API_KEY: ""
+      - name: Coverage check
+        run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs README.md
+
+  live:
+    name: Live API
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Live tests
+        env:
+          BIGDATACLOUD_API_KEY: ${{ secrets.BIGDATACLOUD_API_KEY }}
+        run: |
+          if [ -z "${BIGDATACLOUD_API_KEY}" ]; then
+            echo "BIGDATACLOUD_API_KEY is not configured; skipping live tests."
+            exit 0
+          fi
+          bundle exec ruby -Ilib spec/sdk_spec.rb
