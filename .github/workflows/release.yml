@@ -30,7 +30,7 @@ jobs:
       - name: Build
         run: gem build bigdatacloud.gemspec
       - name: Mocked tests
-        run: bundle exec ruby -Ilib spec/sdk_spec.rb
+        run: bundle exec ruby -w -Ilib spec/sdk_spec.rb
         env:
           BIGDATACLOUD_API_KEY: ""
       - name: Coverage check

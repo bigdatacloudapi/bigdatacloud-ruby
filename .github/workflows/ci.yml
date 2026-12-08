@@ -33,7 +33,7 @@ jobs:
       - name: Build
         run: gem build bigdatacloud.gemspec
       - name: Mocked tests
-        run: bundle exec ruby -Ilib spec/sdk_spec.rb
+        run: bundle exec ruby -w -Ilib spec/sdk_spec.rb
         env:
           # Live tests stay skipped. The live job is the only place the secret is set.
           BIGDATACLOUD_API_KEY: ""
@@ -82,4 +82,4 @@ jobs:
             echo "BIGDATACLOUD_API_KEY is not configured; skipping live tests."
             exit 0
           fi
-          bundle exec ruby -Ilib spec/sdk_spec.rb
+          bundle exec ruby -w -Ilib spec/sdk_spec.rb
