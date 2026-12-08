@@ -1,115 +1,504 @@
 # frozen_string_literal: true
 
-# Test suite for the BigDataCloud Ruby SDK.
+# Mocked suite for the BigDataCloud Ruby SDK.
+# Live examples run only when BIGDATACLOUD_API_KEY is set.
 #
-# Mirrors the canonical suite in bigdatacloud-dotnet:
-#   - construction / validation
-#   - REST error handling (status, body, api_description)
-#   - confidence-area multi-polygon splitting
-#   - transport metadata (User-Agent)
-#   - API key never leaked into errors
-#
-# Run:  ruby -Ilib spec/sdk_spec.rb
-# Live tests run only when BIGDATACLOUD_API_KEY is set.
+#   ruby -Ilib spec/sdk_spec.rb
 
+require "json"
 require "minitest/autorun"
+require "uri"
 require "webrick"
 require "bigdatacloud"
 
 class SdkTest < Minitest::Test
-  # ── Helpers ────────────────────────────────────────────────────────────────
+  FIXTURES = File.expand_path("fixtures", __dir__)
+  MANIFEST = File.expand_path("../endpoints.json", __dir__)
+  KEY = "test-key-value"
 
-  def point(lat, lng)
-    p = BigDataCloud::Models::GeoPoint.new
-    p.latitude = lat
-    p.longitude = lng
-    p
+  # id, full call (all documented params that the caller can set), minimal call,
+  # query pairs expected on the full call, query keys that must be absent on the minimal call.
+  CASES = [
+    {
+      id: "asn-info",
+      full: ->(c) { c.ip_geolocation.get_asn_info(BigDataCloud::EXAMPLE_ASN, locality_language: "en") },
+      minimal: ->(c) { c.ip_geolocation.get_asn_info(BigDataCloud::EXAMPLE_ASN) },
+      query: { "asn" => BigDataCloud::EXAMPLE_ASN, "localityLanguage" => "en" },
+      absent: %w[localityLanguage]
+    },
+    {
+      id: "country-by-ip",
+      full: ->(c) { c.ip_geolocation.get_country_by_ip(ip: BigDataCloud::EXAMPLE_IP, locality_language: "en") },
+      minimal: ->(c) { c.ip_geolocation.get_country_by_ip },
+      query: { "ip" => BigDataCloud::EXAMPLE_IP, "localityLanguage" => "en" },
+      absent: %w[ip localityLanguage]
+    },
+    {
+      id: "country-info",
+      full: ->(c) { c.ip_geolocation.get_country_info("au", locality_language: "en") },
+      minimal: ->(c) { c.ip_geolocation.get_country_info("au") },
+      query: { "code" => "au", "localityLanguage" => "en" },
+      absent: %w[localityLanguage]
+    },
+    {
+      id: "hazard-report",
+      full: ->(c) { c.ip_geolocation.get_hazard_report(ip: BigDataCloud::EXAMPLE_IP) },
+      minimal: ->(c) { c.ip_geolocation.get_hazard_report },
+      query: { "ip" => BigDataCloud::EXAMPLE_IP },
+      absent: %w[ip]
+    },
+    {
+      id: "ip-geolocation",
+      full: ->(c) { c.ip_geolocation.get(ip: BigDataCloud::EXAMPLE_IP, locality_language: "en") },
+      minimal: ->(c) { c.ip_geolocation.get },
+      query: { "ip" => BigDataCloud::EXAMPLE_IP, "localityLanguage" => "en" },
+      absent: %w[ip localityLanguage]
+    },
+    {
+      id: "ip-geolocation-full",
+      full: ->(c) { c.ip_geolocation.get_full(ip: BigDataCloud::EXAMPLE_IP, locality_language: "en") },
+      minimal: ->(c) { c.ip_geolocation.get_full },
+      query: { "ip" => BigDataCloud::EXAMPLE_IP, "localityLanguage" => "en" },
+      absent: %w[ip localityLanguage]
+    },
+    {
+      id: "ip-geolocation-with-confidence",
+      full: ->(c) { c.ip_geolocation.get_with_confidence_area(ip: BigDataCloud::EXAMPLE_IP, locality_language: "en") },
+      minimal: ->(c) { c.ip_geolocation.get_with_confidence_area },
+      query: { "ip" => BigDataCloud::EXAMPLE_IP, "localityLanguage" => "en" },
+      absent: %w[ip localityLanguage]
+    },
+    {
+      id: "network-by-ip",
+      full: ->(c) { c.ip_geolocation.get_network_by_ip(ip: BigDataCloud::EXAMPLE_IP, locality_language: "en") },
+      minimal: ->(c) { c.ip_geolocation.get_network_by_ip },
+      query: { "ip" => BigDataCloud::EXAMPLE_IP, "localityLanguage" => "en" },
+      absent: %w[ip localityLanguage]
+    },
+    {
+      id: "timezone-by-ip",
+      full: ->(c) { c.ip_geolocation.get_timezone_by_ip(ip: BigDataCloud::EXAMPLE_IP, utc_reference: 0) },
+      minimal: ->(c) { c.ip_geolocation.get_timezone_by_ip },
+      query: { "ip" => BigDataCloud::EXAMPLE_IP, "utcReference" => "0" },
+      absent: %w[ip utcReference]
+    },
+    {
+      id: "timezone-info",
+      full: ->(c) { c.ip_geolocation.get_timezone_by_iana_id(BigDataCloud::EXAMPLE_TIME_ZONE, utc_reference: 0) },
+      minimal: ->(c) { c.ip_geolocation.get_timezone_by_iana_id(BigDataCloud::EXAMPLE_TIME_ZONE) },
+      query: { "timeZoneId" => BigDataCloud::EXAMPLE_TIME_ZONE, "utcReference" => "0" },
+      absent: %w[utcReference]
+    },
+    {
+      id: "user-agent-info",
+      full: ->(c) { c.ip_geolocation.parse_user_agent("Mozilla/5.0") },
+      minimal: ->(c) { c.ip_geolocation.parse_user_agent("Mozilla/5.0") },
+      query: { "userAgentRaw" => "Mozilla/5.0" },
+      absent: []
+    },
+    {
+      id: "user-risk",
+      full: ->(c) { c.ip_geolocation.get_user_risk(ip: BigDataCloud::EXAMPLE_IP) },
+      minimal: ->(c) { c.ip_geolocation.get_user_risk },
+      query: { "ip" => BigDataCloud::EXAMPLE_IP },
+      absent: %w[ip]
+    },
+    {
+      id: "asn-info-full",
+      full: ->(c) { c.network_engineering.get_asn_info_full(BigDataCloud::EXAMPLE_ASN, locality_language: "en", peers_cap: 50) },
+      minimal: ->(c) { c.network_engineering.get_asn_info_full(BigDataCloud::EXAMPLE_ASN) },
+      query: { "asn" => BigDataCloud::EXAMPLE_ASN, "localityLanguage" => "en", "peersCap" => "50" },
+      absent: %w[localityLanguage peersCap]
+    },
+    {
+      id: "asn-info-receiving-from",
+      full: ->(c) { c.network_engineering.get_receiving_from(BigDataCloud::EXAMPLE_ASN, batch_size: 10, offset: 0, locality_language: "en") },
+      minimal: ->(c) { c.network_engineering.get_receiving_from(BigDataCloud::EXAMPLE_ASN) },
+      query: { "asn" => BigDataCloud::EXAMPLE_ASN, "batchSize" => "10", "offset" => "0", "localityLanguage" => "en" },
+      absent: %w[localityLanguage],
+      minimal_query: { "asn" => BigDataCloud::EXAMPLE_ASN, "batchSize" => "10", "offset" => "0" }
+    },
+    {
+      id: "asn-info-transit-to",
+      full: ->(c) { c.network_engineering.get_transit_to(BigDataCloud::EXAMPLE_ASN, batch_size: 10, offset: 0, locality_language: "en") },
+      minimal: ->(c) { c.network_engineering.get_transit_to(BigDataCloud::EXAMPLE_ASN) },
+      query: { "asn" => BigDataCloud::EXAMPLE_ASN, "batchSize" => "10", "offset" => "0", "localityLanguage" => "en" },
+      absent: %w[localityLanguage],
+      minimal_query: { "asn" => BigDataCloud::EXAMPLE_ASN, "batchSize" => "10", "offset" => "0" }
+    },
+    {
+      id: "asn-rank-list",
+      full: ->(c) { c.network_engineering.get_asn_rank_list(batch_size: 10, offset: 0, sort: "rank", order: "asc", locality_language: "en") },
+      minimal: ->(c) { c.network_engineering.get_asn_rank_list },
+      query: { "batchSize" => "10", "offset" => "0", "sort" => "rank", "order" => "asc", "localityLanguage" => "en" },
+      absent: %w[batchSize offset sort order localityLanguage]
+    },
+    {
+      id: "prefixes-list",
+      full: ->(c) {
+        c.network_engineering.get_bgp_prefixes(
+          BigDataCloud::EXAMPLE_ASN,
+          isv4: false,
+          bogons_only: false,
+          batch_size: 10,
+          offset: 0,
+          sort: "bgpPrefixNetworkAddress",
+          order: "asc",
+          locality_language: "en"
+        )
+      },
+      minimal: ->(c) { c.network_engineering.get_bgp_prefixes },
+      query: {
+        "asn" => BigDataCloud::EXAMPLE_ASN,
+        "isv4" => "false",
+        "bogonsOnly" => "false",
+        "batchSize" => "10",
+        "offset" => "0",
+        "sort" => "bgpPrefixNetworkAddress",
+        "order" => "asc",
+        "localityLanguage" => "en"
+      },
+      absent: %w[asn isv4 bogonsOnly batchSize offset sort order localityLanguage]
+    },
+    {
+      id: "address-space-stats-ipv4",
+      full: ->(c) { c.network_engineering.get_address_space_stats_ipv4 },
+      minimal: ->(c) { c.network_engineering.get_address_space_stats_ipv4 },
+      query: {},
+      absent: []
+    },
+    {
+      id: "network-by-cidr",
+      full: ->(c) {
+        c.network_engineering.get_networks_by_cidr(
+          BigDataCloud::EXAMPLE_CIDR,
+          depth_limit: 1,
+          locality_language: "en",
+          subnets_batch_size: 20,
+          subnets_offset: 0
+        )
+      },
+      minimal: ->(c) { c.network_engineering.get_networks_by_cidr(BigDataCloud::EXAMPLE_CIDR) },
+      query: {
+        "cidr" => BigDataCloud::EXAMPLE_CIDR,
+        "depthLimit" => "1",
+        "localityLanguage" => "en",
+        "subnetsBatchSize" => "20",
+        "subnetsOffset" => "0"
+      },
+      absent: %w[depthLimit localityLanguage subnetsBatchSize subnetsOffset]
+    },
+    {
+      id: "tor-exit-nodes-list",
+      full: ->(c) { c.network_engineering.get_tor_exit_nodes(batch_size: 10, offset: 0, sort: "ip", order: "asc", locality_language: "en") },
+      minimal: ->(c) { c.network_engineering.get_tor_exit_nodes },
+      query: { "batchSize" => "10", "offset" => "0", "sort" => "ip", "order" => "asc", "localityLanguage" => "en" },
+      absent: %w[batchSize offset sort order localityLanguage]
+    },
+    {
+      id: "email-verify",
+      full: ->(c) { c.verification.verify_email(BigDataCloud::EXAMPLE_EMAIL) },
+      minimal: ->(c) { c.verification.verify_email(BigDataCloud::EXAMPLE_EMAIL) },
+      query: { "emailAddress" => BigDataCloud::EXAMPLE_EMAIL },
+      absent: []
+    },
+    {
+      id: "phone-number-validate",
+      full: ->(c) { c.verification.validate_phone(BigDataCloud::EXAMPLE_PHONE, BigDataCloud::EXAMPLE_PHONE_COUNTRY, locality_language: "en") },
+      minimal: ->(c) { c.verification.validate_phone(BigDataCloud::EXAMPLE_PHONE, BigDataCloud::EXAMPLE_PHONE_COUNTRY) },
+      query: { "number" => BigDataCloud::EXAMPLE_PHONE, "countryCode" => BigDataCloud::EXAMPLE_PHONE_COUNTRY, "localityLanguage" => "en" },
+      absent: %w[localityLanguage]
+    },
+    {
+      id: "phone-number-validate-by-ip",
+      full: ->(c) { c.verification.validate_phone_by_ip(BigDataCloud::EXAMPLE_PHONE_NATIONAL, ip: BigDataCloud::EXAMPLE_IP, locality_language: "en") },
+      minimal: ->(c) { c.verification.validate_phone_by_ip(BigDataCloud::EXAMPLE_PHONE_NATIONAL) },
+      query: { "number" => BigDataCloud::EXAMPLE_PHONE_NATIONAL, "ip" => BigDataCloud::EXAMPLE_IP, "localityLanguage" => "en" },
+      absent: %w[ip localityLanguage]
+    },
+    {
+      id: "reverse-geocode",
+      full: ->(c) { c.reverse_geocoding.reverse_geocode(BigDataCloud::EXAMPLE_LATITUDE, BigDataCloud::EXAMPLE_LONGITUDE, locality_language: "en") },
+      minimal: ->(c) { c.reverse_geocoding.reverse_geocode(BigDataCloud::EXAMPLE_LATITUDE, BigDataCloud::EXAMPLE_LONGITUDE) },
+      query: { "latitude" => BigDataCloud::EXAMPLE_LATITUDE.to_s, "longitude" => BigDataCloud::EXAMPLE_LONGITUDE.to_s, "localityLanguage" => "en" },
+      absent: %w[localityLanguage]
+    },
+    {
+      id: "reverse-geocode-with-timezone",
+      full: ->(c) { c.reverse_geocoding.reverse_geocode_with_timezone(BigDataCloud::EXAMPLE_LATITUDE, BigDataCloud::EXAMPLE_LONGITUDE, locality_language: "en") },
+      minimal: ->(c) { c.reverse_geocoding.reverse_geocode_with_timezone(BigDataCloud::EXAMPLE_LATITUDE, BigDataCloud::EXAMPLE_LONGITUDE) },
+      query: { "latitude" => BigDataCloud::EXAMPLE_LATITUDE.to_s, "longitude" => BigDataCloud::EXAMPLE_LONGITUDE.to_s, "localityLanguage" => "en" },
+      absent: %w[localityLanguage]
+    },
+    {
+      id: "timezone-by-location",
+      full: ->(c) { c.reverse_geocoding.get_timezone_by_location(BigDataCloud::EXAMPLE_LATITUDE, BigDataCloud::EXAMPLE_LONGITUDE, utc_reference: 0) },
+      minimal: ->(c) { c.reverse_geocoding.get_timezone_by_location(BigDataCloud::EXAMPLE_LATITUDE, BigDataCloud::EXAMPLE_LONGITUDE) },
+      query: { "latitude" => BigDataCloud::EXAMPLE_LATITUDE.to_s, "longitude" => BigDataCloud::EXAMPLE_LONGITUDE.to_s, "utcReference" => "0" },
+      absent: %w[utcReference]
+    }
+  ].freeze
+
+  def test_case_list_matches_the_manifest
+    manifest = JSON.parse(File.read(MANIFEST))
+    expected = manifest["restEndpoints"].map { |endpoint| endpoint["id"] }
+    assert_equal expected.sort, CASES.map { |entry| entry[:id] }.sort
+    assert_equal 26, CASES.length
   end
 
-  # Runs a block against a local stub server, returning the captured request.
-  def with_stub_server(status, body)
-    captured = {}
-    server = WEBrick::HTTPServer.new(
-      Port: 0,
-      Logger: WEBrick::Log.new(File::NULL),
-      AccessLog: []
-    )
-    server.mount_proc "/" do |req, res|
-      captured[:user_agent] = req["User-Agent"]
-      captured[:query] = req.query_string
-      res.status = status
-      res["Content-Type"] = "application/json"
-      res.body = body
+  def test_every_endpoint_sends_header_auth_and_decodes_the_fixture
+    CASES.each do |entry|
+      body = File.read(File.join(FIXTURES, "#{entry[:id]}.json"))
+      with_server(->(_n, _req) { [200, body] }) do |base, captured|
+        client = client_for(base)
+        model = entry[:full].call(client)
+        request = captured.fetch(0)
+        assert_equal "GET", request[:method], entry[:id]
+        assert_equal "/data/#{entry[:id]}", request[:path], entry[:id]
+        assert_equal KEY, request[:api_key], entry[:id]
+        assert_equal "application/json", request[:accept], entry[:id]
+        assert_includes request[:user_agent], "bigdatacloud-ruby/#{BigDataCloud::VERSION}"
+        assert_equal entry[:query], query_hash(request[:query]), entry[:id]
+        refute_match(/(?:^|&)key=/, request[:query], entry[:id])
+        assert_decoded(model, JSON.parse(body), BigDataCloud::Models::Catalog.fields(entry[:id]), entry[:id])
+      end
     end
+  end
 
-    thread = Thread.new { server.start }
-    sleep 0.1
-    port = server.config[:Port]
-
-    begin
-      yield("http://127.0.0.1:#{port}/", captured)
-    ensure
-      server.shutdown
-      thread.join(2)
+  def test_unset_optional_params_are_omitted
+    CASES.each do |entry|
+      body = File.read(File.join(FIXTURES, "#{entry[:id]}.json"))
+      with_server(->(_n, _req) { [200, body] }) do |base, captured|
+        entry[:minimal].call(client_for(base))
+        query = query_hash(captured.fetch(0)[:query])
+        refute query.key?("key")
+        if entry[:minimal_query]
+          assert_equal entry[:minimal_query], query, entry[:id]
+        else
+          entry[:absent].each { |name| refute query.key?(name), "#{entry[:id]} sent #{name}" }
+        end
+      end
     end
-    captured
   end
 
-  # ── Construction ───────────────────────────────────────────────────────────
+  def test_missing_boolean_and_number_stay_nil
+    data = JSON.parse(File.read(File.join(FIXTURES, "hazard-report.json")))
+    data["isAnycast"] = nil
+    data.delete("hostingLikelihood")
+    data.delete("isKnownAsTorServer")
+    model = BigDataCloud::Models.build("hazard-report", data)
 
-  def test_empty_api_key_raises
-    assert_raises(ArgumentError) { BigDataCloud::Client.new("") }
+    assert_nil model.is_anycast
+    assert_nil model.hosting_likelihood
+    assert_nil model.is_known_as_tor_server
+    refute_equal false, model.is_anycast
+    refute_equal 0, model.hosting_likelihood
   end
 
-  def test_whitespace_api_key_raises
-    assert_raises(ArgumentError) { BigDataCloud::Client.new("   ") }
+  def test_unknown_fields_are_kept_on_raw_and_extra
+    data = JSON.parse(File.read(File.join(FIXTURES, "ip-geolocation.json")))
+    data["country"]["zzFutureCountry"] = "kept"
+    model = BigDataCloud::Models.build("ip-geolocation", data)
+
+    assert_equal "kept-by-passthrough", model.raw["zzUnknownFutureField"]
+    assert_equal "kept-by-passthrough", model.extra["zzUnknownFutureField"]
+    assert_equal "kept", model.country.extra["zzFutureCountry"]
+    assert_equal "kept", model.country.raw["zzFutureCountry"]
   end
 
-  def test_valid_api_key_exposes_all_groups
-    c = BigDataCloud::Client.new("test-key")
-    refute_nil c.ip_geolocation
-    refute_nil c.reverse_geocoding
-    refute_nil c.verification
-    refute_nil c.network_engineering
+  def test_is_anycast_round_trips_when_present
+    data = JSON.parse(File.read(File.join(FIXTURES, "hazard-report.json")))
+    data["isAnycast"] = true
+    model = BigDataCloud::Models.build("hazard-report", data)
+    assert_equal true, model.is_anycast
   end
 
-  # ── Transport metadata ─────────────────────────────────────────────────────
-
-  def test_user_agent_identifies_sdk_and_version
-    ua = BigDataCloud::HttpClient::USER_AGENT
-    assert ua.start_with?("bigdatacloud-ruby/"), "got #{ua}"
-    assert_includes ua, BigDataCloud::VERSION
-    assert_includes ua, "Ruby"
-  end
-
-  def test_version_is_semver
+  def test_user_agent_and_version
+    agent = BigDataCloud::HttpClient::USER_AGENT
+    assert_equal "bigdatacloud-ruby/#{BigDataCloud::VERSION} (Ruby #{RUBY_VERSION})", agent
     assert_match(/\A\d+\.\d+\.\d+\z/, BigDataCloud::VERSION)
   end
 
-  # ── Error handling ─────────────────────────────────────────────────────────
-
-  def test_error_exposes_description_and_body
-    body = '{"status":403,"description":"access denied or your quota limit has been exceeded"}'
-    e = BigDataCloud::Error.new(
-      "BigDataCloud API error 403 on 'ip-geolocation': access denied or your quota limit has been exceeded",
-      status_code: 403,
-      response_body: body,
-      api_description: "access denied or your quota limit has been exceeded"
-    )
-
-    assert_equal 403, e.status_code
-    refute_empty e.response_body
-    assert_equal "access denied or your quota limit has been exceeded", e.api_description
-    assert_includes e.message, "quota limit"
+  def test_blank_key_is_a_configuration_error
+    error = assert_raises(BigDataCloud::ConfigurationError) { BigDataCloud::Client.new("  ") }
+    assert_equal "Configuration", error.kind
+    assert_kind_of BigDataCloud::Error, error
   end
 
-  def test_error_defaults_api_description_to_nil
-    e = BigDataCloud::Error.new("generic", status_code: 500, response_body: "<html>500</html>")
-    assert_nil e.api_description
-    assert_equal 500, e.status_code
+  def test_from_environment_requires_the_env_var
+    original = ENV["BIGDATACLOUD_API_KEY"]
+    ENV.delete("BIGDATACLOUD_API_KEY")
+    error = assert_raises(BigDataCloud::ConfigurationError) { BigDataCloud::Client.from_environment }
+    assert_equal "Configuration", error.kind
+    refute_includes error.message, "test-key"
+  ensure
+    ENV["BIGDATACLOUD_API_KEY"] = original unless original.nil?
   end
 
-  # ── Confidence area ────────────────────────────────────────────────────────
+  def test_invalid_arguments_do_not_send_a_request
+    client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:9", timeout: 1, max_retries: 0)
+    assert_raises(BigDataCloud::ConfigurationError) { client.ip_geolocation.get_country_info(" ") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.ip_geolocation.get_asn_info("") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.ip_geolocation.parse_user_agent(" ") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.verification.validate_phone("", "us") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.verification.verify_email(" ") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.reverse_geocoding.reverse_geocode(91, 0) }
+    assert_raises(BigDataCloud::ConfigurationError) { client.reverse_geocoding.reverse_geocode(0, 181) }
+    assert_raises(BigDataCloud::ConfigurationError) { client.reverse_geocoding.reverse_geocode(-90, -180.1) }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_receiving_from(BigDataCloud::EXAMPLE_ASN, batch_size: 51) }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_bgp_prefixes(batch_size: 1001) }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_networks_by_cidr(BigDataCloud::EXAMPLE_CIDR, subnets_batch_size: 21) }
+    assert_raises(BigDataCloud::ConfigurationError) { client.network_engineering.get_asn_info_full(BigDataCloud::EXAMPLE_ASN, peers_cap: 51) }
+    assert_raises(BigDataCloud::ConfigurationError) { client.request("/graphql/ip-geolocation") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.request("/data/../secret") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.request("/data/ip-geolocation", "key" => "nope") }
+  end
+
+  def test_coordinates_at_the_edges_are_accepted
+    body = File.read(File.join(FIXTURES, "reverse-geocode.json"))
+    with_server(->(_n, _req) { [200, body] }) do |base, captured|
+      client_for(base).reverse_geocoding.reverse_geocode(-90, 180)
+      query = query_hash(captured.fetch(0)[:query])
+      assert_equal "-90.0", query["latitude"]
+      assert_equal "180.0", query["longitude"]
+    end
+  end
+
+  def test_error_kinds
+    samples = [
+      [403, '{"status":403,"description":"The API key is not valid"}', "InvalidKey"],
+      [403, '{"status":403,"description":"Monthly quota exceeded"}', "QuotaExceeded"],
+      [403, '{"status":403,"description":"access denied"}', "InvalidKey"],
+      [403, '{"status":403,"description":"Forbidden"}', "AccessDenied"],
+      [404, '{"status":404,"description":"no valid entry"}', "NotFound"],
+      [400, '{"status":400,"description":"bad request"}', "InvalidRequest"],
+      [405, '{"status":405,"description":"The requested IP address is not valid"}', "InvalidRequest"]
+    ]
+
+    samples.each do |status, body, kind|
+      with_server(->(_n, _req) { [status, body] }) do |base, _captured|
+        error = assert_raises(BigDataCloud::Error) { client_for(base).ip_geolocation.get(ip: BigDataCloud::EXAMPLE_IP) }
+        assert_equal kind, error.kind
+        assert_equal status, error.status_code
+        assert_equal "/data/ip-geolocation", error.path
+        refute_includes error.message, KEY
+        refute_includes error.response_body.to_s, KEY
+      end
+    end
+  end
+
+  def test_error_redacts_the_api_key
+    body = %({"status":403,"description":"invalid key #{KEY}"})
+    with_server(->(_n, _req) { [403, body] }) do |base, _captured|
+      error = assert_raises(BigDataCloud::Error) { client_for(base).ip_geolocation.get }
+      assert_equal "InvalidKey", error.kind
+      refute_includes error.message, KEY
+      refute_includes error.description, KEY
+      refute_includes error.response_body, KEY
+      assert_includes error.message, "test…"
+    end
+  end
+
+  def test_server_errors_are_retried_then_raised
+    attempts = 0
+    delays = []
+    handler = lambda do |_n, _req|
+      attempts += 1
+      [500, '{"status":500,"description":"temporary"}']
+    end
+    with_server(handler) do |base, captured|
+      error = assert_raises(BigDataCloud::Error) do
+        BigDataCloud::Client.new(KEY, base_url: base, timeout: 2, max_retries: 1, sleeper: ->(seconds) { delays << seconds }).ip_geolocation.get
+      end
+      assert_equal "Server", error.kind
+      assert_equal 500, error.status_code
+      assert_equal 2, captured.length
+      assert_equal 1, delays.length
+      assert delays.first.positive?
+    end
+    assert_equal 2, attempts
+  end
+
+  def test_retry_succeeds_on_a_later_attempt
+    body = File.read(File.join(FIXTURES, "user-risk.json"))
+    delays = []
+    handler = lambda do |n, _req|
+      n < 3 ? [503, '{"status":503,"description":"busy"}'] : [200, body]
+    end
+    with_server(handler) do |base, captured|
+      model = BigDataCloud::Client.new(
+        KEY, base_url: base, timeout: 2, max_retries: 2, sleeper: ->(seconds) { delays << seconds }
+      ).ip_geolocation.get_user_risk
+      assert_equal 3, captured.length
+      assert_equal 2, delays.length
+      assert_operator delays[1], :>, delays[0]
+      refute_nil model.risk
+    end
+  end
+
+  def test_network_failure_is_a_network_error
+    error = assert_raises(BigDataCloud::Error) do
+      BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:9", timeout: 1, max_retries: 0).ip_geolocation.get
+    end
+    assert_equal "Network", error.kind
+    assert_nil error.status_code
+    refute_includes error.message, KEY
+  end
+
+  def test_escape_hatch_returns_raw_json
+    body = File.read(File.join(FIXTURES, "user-risk.json"))
+    with_server(->(_n, _req) { [200, body] }) do |base, captured|
+      payload = client_for(base).request("/data/user-risk", "ip" => BigDataCloud::EXAMPLE_IP)
+      assert_equal JSON.parse(body), payload
+      assert_equal KEY, captured.fetch(0)[:api_key]
+      assert_equal "/data/user-risk", captured.fetch(0)[:path]
+      assert_equal({ "ip" => BigDataCloud::EXAMPLE_IP }, query_hash(captured.fetch(0)[:query]))
+    end
+  end
+
+  def test_deprecated_aliases_call_the_canonical_endpoint
+    body = File.read(File.join(FIXTURES, "asn-info-full.json"))
+    previous = Warning[:deprecated]
+    Warning[:deprecated] = true
+    with_server(->(_n, _req) { [200, body] }) do |base, captured|
+      _out, err = capture_io do
+        client_for(base).network_engineering.get_asn_info_extended(BigDataCloud::EXAMPLE_ASN)
+      end
+      assert_match(/deprecated/, err)
+      assert_equal "/data/asn-info-full", captured.fetch(0)[:path]
+    end
+
+    prefix_body = File.read(File.join(FIXTURES, "prefixes-list.json"))
+    with_server(->(_n, _req) { [200, prefix_body] }) do |base, captured|
+      _out, err = capture_io do
+        client_for(base).network_engineering.get_bgp_prefixes(BigDataCloud::EXAMPLE_ASN, ipv4: false)
+      end
+      assert_match(/isv4/, err)
+      assert_equal "false", query_hash(captured.fetch(0)[:query])["isv4"]
+    end
+  ensure
+    Warning[:deprecated] = previous
+  end
+
+  def test_positional_ip_still_works
+    body = File.read(File.join(FIXTURES, "network-by-ip.json"))
+    with_server(->(_n, _req) { [200, body] }) do |base, captured|
+      client_for(base).ip_geolocation.get_network_by_ip(BigDataCloud::EXAMPLE_IP)
+      assert_equal BigDataCloud::EXAMPLE_IP, query_hash(captured.fetch(0)[:query])["ip"]
+    end
+    with_server(->(_n, _req) { [200, body] }) do |base, captured|
+      client_for(base).verification.validate_phone_by_ip(BigDataCloud::EXAMPLE_PHONE_NATIONAL, BigDataCloud::EXAMPLE_IP)
+      assert_equal BigDataCloud::EXAMPLE_IP, query_hash(captured.fetch(0)[:query])["ip"]
+    end
+  end
+
+  def test_groups_are_exposed
+    client = BigDataCloud::Client.new(KEY)
+    refute_nil client.ip_geolocation
+    refute_nil client.reverse_geocoding
+    refute_nil client.verification
+    refute_nil client.network_engineering
+  end
 
   def test_split_into_polygons_empty_input
     assert_equal [], BigDataCloud::ConfidenceArea.split_into_polygons([])
@@ -117,59 +506,164 @@ class SdkTest < Minitest::Test
   end
 
   def test_split_into_polygons_multi_polygon
-    pts = []
+    points = []
     3.times do |poly|
       base = poly * 10
-      pts << point(base, 0) << point(base, 1) << point(base + 1, 1) << point(base, 0)
+      points << point(base, 0) << point(base, 1) << point(base + 1, 1) << point(base, 0)
     end
-
-    rings = BigDataCloud::ConfidenceArea.split_into_polygons(pts)
+    rings = BigDataCloud::ConfidenceArea.split_into_polygons(points)
     assert_equal 3, rings.length
-    rings.each { |r| assert_equal 4, r.length }
+    rings.each { |ring| assert_equal 4, ring.length }
   end
 
   def test_trailing_unclosed_ring_is_not_dropped
-    pts = [
-      point(0, 0), point(0, 1), point(1, 1), point(0, 0), # closed
-      point(5, 5), point(5, 6), point(6, 6)               # unclosed
+    points = [
+      point(0, 0), point(0, 1), point(1, 1), point(0, 0),
+      point(5, 5), point(5, 6), point(6, 6)
     ]
-
-    rings = BigDataCloud::ConfidenceArea.split_into_polygons(pts)
-    assert_equal 2, rings.length, "trailing unclosed ring must not be silently dropped"
+    rings = BigDataCloud::ConfidenceArea.split_into_polygons(points)
+    assert_equal 2, rings.length
   end
 
-  # ── Live integration ───────────────────────────────────────────────────────
-
-  def live_key
-    key = ENV["BIGDATACLOUD_API_KEY"]
-    skip "Set BIGDATACLOUD_API_KEY to run live integration tests." if key.nil? || key.empty?
-    key
+  def test_live_ip_geolocation
+    client = live_client
+    geo = client.ip_geolocation.get(ip: BigDataCloud::EXAMPLE_IP)
+    assert_equal BigDataCloud::EXAMPLE_IP, geo.ip
+    refute_nil geo.country
   end
 
-  def test_live_ip_geolocation_and_confidence_area
-    c = BigDataCloud::Client.new(live_key)
-    geo = c.ip_geolocation.get_full(ip: "1.1.1.1")
-    assert_equal "1.1.1.1", geo.ip
-
-    rings = BigDataCloud::ConfidenceArea.split_into_polygons(geo.confidence_area)
-    assert rings.length >= 1
-
-    rings.each do |ring|
-      assert_in_delta ring.first.latitude, ring.last.latitude, 1e-5
-      assert_in_delta ring.first.longitude, ring.last.longitude, 1e-5
-    end
+  def test_live_hazard_report_logs_is_anycast
+    client = live_client
+    hazard = client.ip_geolocation.get_hazard_report(ip: BigDataCloud::EXAMPLE_IP)
+    puts "live hazardReport.isAnycast=#{hazard.is_anycast.inspect} for #{BigDataCloud::EXAMPLE_IP}"
+    assert_includes [true, false, nil], hazard.is_anycast
   end
 
-  def test_live_invalid_key_surfaces_api_description
-    live_key # ensures live tests are enabled
+  def test_live_reverse_geocode
+    client = live_client
+    place = client.reverse_geocoding.reverse_geocode(BigDataCloud::EXAMPLE_LATITUDE, BigDataCloud::EXAMPLE_LONGITUDE)
+    refute_nil place.country_name
+  end
 
+  def test_live_asn_info
+    client = live_client
+    asn = client.ip_geolocation.get_asn_info(BigDataCloud::EXAMPLE_ASN)
+    assert_equal BigDataCloud::EXAMPLE_ASN, asn.asn
+  end
+
+  def test_live_country_info
+    client = live_client
+    info = client.ip_geolocation.get_country_info("au")
+    refute_nil info.name
+    assert_equal "AU", info.iso_alpha2
+  end
+
+  def test_live_invalid_key_does_not_echo_the_key
+    live_client
     error = assert_raises(BigDataCloud::Error) do
-      BigDataCloud::Client.new("INVALID").ip_geolocation.get(ip: "1.1.1.1")
+      BigDataCloud::Client.new("not-a-real-key").ip_geolocation.get(ip: BigDataCloud::EXAMPLE_IP)
+    end
+    assert_equal 403, error.status_code
+    assert_includes %w[InvalidKey QuotaExceeded AccessDenied], error.kind
+    refute_includes error.message, "not-a-real-key"
+  end
+
+  private
+
+  def point(latitude, longitude)
+    Struct.new(:latitude, :longitude).new(latitude, longitude)
+  end
+
+  def client_for(base)
+    BigDataCloud::Client.new(KEY, base_url: base, timeout: 2, max_retries: 0)
+  end
+
+  def live_client
+    key = ENV["BIGDATACLOUD_API_KEY"]
+    skip "Set BIGDATACLOUD_API_KEY to run live integration tests." if key.nil? || key.strip.empty?
+
+    BigDataCloud::Client.from_environment(timeout: 20)
+  end
+
+  def query_hash(query_string)
+    return {} if query_string.nil? || query_string.empty?
+
+    URI.decode_www_form(query_string).to_h
+  end
+
+  def assert_decoded(model, data, fields, label)
+    assert_equal data, model.raw, label
+    if data.is_a?(Hash) && data.key?("zzUnknownFutureField")
+      assert_equal data["zzUnknownFutureField"], model.extra["zzUnknownFutureField"], label
+    end
+    Array(fields).each do |field|
+      name = field["name"]
+      next unless data.is_a?(Hash) && data.key?(name)
+
+      value = data[name]
+      got = model[name]
+      snake = BigDataCloud::Models::Response.camel_to_snake(name)
+      assert model.respond_to?(snake), "#{label} missing reader #{snake}"
+      assert_equal got, model.public_send(snake), "#{label} #{snake}"
+
+      type = field["type"].to_s
+      if value.nil?
+        assert_nil got, "#{label} #{name}"
+      elsif type == "object" && value.is_a?(Hash)
+        assert_instance_of BigDataCloud::Models::Response, got, "#{label} #{name}"
+        assert_decoded(got, value, field["fields"], "#{label}.#{name}")
+      elsif type.start_with?("array") && value.is_a?(Array) && field["fields"] && !field["fields"].empty?
+        assert_equal value.length, got.length, "#{label} #{name}"
+        value.each_with_index do |item, index|
+          if item.is_a?(Hash)
+            assert_decoded(got[index], item, field["fields"], "#{label}.#{name}[#{index}]")
+          else
+            assert_equal item, got[index], "#{label} #{name}"
+          end
+        end
+      else
+        assert_equal value, got, "#{label} #{name}"
+      end
+    end
+  end
+
+  def with_server(handler)
+    captured = []
+    server = WEBrick::HTTPServer.new(
+      BindAddress: "127.0.0.1",
+      Port: 0,
+      Logger: WEBrick::Log.new(File::NULL),
+      AccessLog: [],
+      DoNotReverseLookup: true
+    )
+    server.mount_proc "/" do |req, res|
+      captured << {
+        method: req.request_method,
+        path: req.path,
+        query: req.query_string.to_s,
+        api_key: req["x-bdc-key"],
+        accept: req["Accept"],
+        user_agent: req["User-Agent"]
+      }
+      status, body = handler.call(captured.length, req)
+      res.status = status
+      res["Content-Type"] = "application/json"
+      res.body = body
     end
 
-    assert_equal 403, error.status_code
-    refute_nil error.api_description
-    refute_empty error.api_description
-    refute_includes error.message, "INVALID"
+    thread = Thread.new { server.start }
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
+    until server.status == :Running
+      raise "stub server did not start" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+      sleep 0.01
+    end
+
+    begin
+      yield "http://127.0.0.1:#{server.config[:Port]}", captured
+    ensure
+      server.shutdown
+      thread.join(2)
+    end
   end
 end

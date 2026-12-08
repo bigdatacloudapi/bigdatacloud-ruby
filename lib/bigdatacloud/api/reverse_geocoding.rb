@@ -1,29 +1,42 @@
+# frozen_string_literal: true
+
 module BigDataCloud
   module Api
-    # Reverse Geocoding package — 3 endpoints.
+    # Reverse geocoding package. Three keyed endpoints.
     class ReverseGeocoding
+      include Request
+
       def initialize(http)
         @http = http
       end
 
-      # Converts GPS coordinates to city, locality, subdivision, and country.
-      def reverse_geocode(latitude, longitude, locality_language: "en")
-        Models::ReverseGeocodeResponse.new(
-          @http.get("reverse-geocode", { latitude: latitude, longitude: longitude, localityLanguage: locality_language })
+      # Locality for a WGS 84 coordinate.
+      def reverse_geocode(latitude, longitude, locality_language: nil)
+        fetch(
+          "reverse-geocode",
+          "latitude" => Params.latitude!(latitude),
+          "longitude" => Params.longitude!(longitude),
+          "localityLanguage" => locality_language
         )
       end
 
-      # Converts GPS coordinates to locality and timezone in a single call.
-      def reverse_geocode_with_timezone(latitude, longitude, locality_language: "en")
-        Models::ReverseGeocodeWithTimezoneResponse.new(
-          @http.get("reverse-geocode-with-timezone", { latitude: latitude, longitude: longitude, localityLanguage: locality_language })
+      # Locality and time zone for a WGS 84 coordinate.
+      def reverse_geocode_with_timezone(latitude, longitude, locality_language: nil)
+        fetch(
+          "reverse-geocode-with-timezone",
+          "latitude" => Params.latitude!(latitude),
+          "longitude" => Params.longitude!(longitude),
+          "localityLanguage" => locality_language
         )
       end
 
-      # Returns timezone information for GPS coordinates.
-      def get_timezone_by_location(latitude, longitude)
-        Models::TimezoneResponse.new(
-          @http.get("timezone-by-location", { latitude: latitude, longitude: longitude })
+      # Time zone for a WGS 84 coordinate.
+      def get_timezone_by_location(latitude, longitude, utc_reference: nil)
+        fetch(
+          "timezone-by-location",
+          "latitude" => Params.latitude!(latitude),
+          "longitude" => Params.longitude!(longitude),
+          "utcReference" => Params.integer!(utc_reference, "utcReference")
         )
       end
     end

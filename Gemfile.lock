@@ -1,0 +1,22 @@
+PATH
+  remote: .
+  specs:
+    bigdatacloud (2.0.0)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    minitest (5.27.0)
+    webrick (1.9.2)
+
+PLATFORMS
+  ruby
+  x86_64-linux
+
+DEPENDENCIES
+  bigdatacloud!
+  minitest (~> 5.25)
+  webrick (~> 1.8)
+
+BUNDLED WITH
+   2.5.22
