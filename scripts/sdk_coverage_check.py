@@ -60,6 +60,12 @@ def main():
         for i,line in enumerate(t.split('\n'),1):
             if qk.search(line): fails.append(f"key looks like a query parameter at {fp}:{i}: {line.strip()[:90]}")
     if 'BIGDATACLOUD_API_KEY' not in blob: warns.append("env var BIGDATACLOUD_API_KEY not referenced in source")
+    allowed=set()
+    for e in M['restEndpoints']:
+        allowed.add(e['id'])
+        path=(e.get('path') or '').strip('/')
+        if path: allowed.add(path.split('/')[-1])
+    path_lit=re.compile(r'/(data|graphql)/([A-Za-z0-9][A-Za-z0-9-]*)')
     seen=set()
     for fp,t in read(a.docs+a.src,include_tests=True):
         if os.path.abspath(fp) in seen: continue
@@ -69,6 +75,9 @@ def main():
                 if re.search(r'(?<![\d.])'+re.escape(ip)+r'(?![\d])',t): fails.append(f"banned example IP {ip} in {fp}")
             if re.search(r'[?&]key=',t) and fp.lower().endswith(('.md','.txt')): fails.append(f"query-string key shown in docs: {fp}")
             if '/data/countries' in t: fails.append(f"/data/countries referenced in {fp}")
+            for m in path_lit.finditer(t):
+                if m.group(2) not in allowed:
+                    fails.append(f"undocumented endpoint path /{m.group(1)}/{m.group(2)} in {fp}")
     fails=list(dict.fromkeys(fails))
     for w in warns: print('WARN:',w)
     for f in fails: print('FAIL:',f)

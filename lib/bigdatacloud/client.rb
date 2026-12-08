@@ -15,12 +15,13 @@ module BigDataCloud
 
     def initialize(api_key, base_url: HttpClient::DEFAULT_BASE_URL, timeout: HttpClient::DEFAULT_TIMEOUT,
                    max_retries: HttpClient::DEFAULT_MAX_RETRIES, http: nil, sleeper: nil)
-      if api_key.nil? || api_key.to_s.strip.empty?
+      stripped = api_key.to_s.strip
+      if stripped.empty?
         raise ConfigurationError, "api_key must not be empty"
       end
 
       transport = http || HttpClient.new(
-        api_key,
+        stripped,
         base_url: base_url,
         timeout: timeout,
         max_retries: max_retries,
@@ -47,6 +48,11 @@ module BigDataCloud
     # Returns the parsed JSON without dropping unknown fields.
     def request(path, params = {})
       @http.get(path, params)
+    end
+
+    # Closes the kept-alive connection.
+    def close
+      @http.close if @http.respond_to?(:close)
     end
   end
 end

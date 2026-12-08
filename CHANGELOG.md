@@ -44,6 +44,15 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 - The API key is no longer written into the request URL. Error messages and stored response bodies redact it.
 
+### Fixed
+
+- A GET is attempted at most three times. The transport no longer adds its own retry on top of `max_retries`.
+- A client reuses one HTTP connection instead of opening a new one for every request.
+- HTTP 403 follows the response description. A description that contains both "monthly" and "reached" is `QuotaExceeded`. The description "access denied or your quota limit has been exceeded" is `InvalidKey`. Every other 403 is `AccessDenied`.
+- HTTP 401 is `InvalidRequest`.
+- Surrounding whitespace on an API key is removed before the key is sent.
+- IPv6 network address counts stay exact integers when they are larger than 64 bits.
+
 ## [1.0.1] - 2026-07-30
 
 ### Added

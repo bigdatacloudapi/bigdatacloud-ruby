@@ -38,7 +38,7 @@ Set `BIGDATACLOUD_API_KEY` in the environment, or pass the key to `BigDataCloud:
 
 Do not put the key in browser or mobile code. The keyed API is server-side only. For browsers and apps, use the keyless client-side libraries listed on the [free API page](https://www.bigdatacloud.com/free-api) and the [SDK page](https://www.bigdatacloud.com/docs/sdks).
 
-The default base URL is `https://api-bdc.net`, the default timeout is 30 seconds, and idempotent GETs are retried up to twice on network errors and HTTP 500, 502, 503 and 504. Pass `base_url:`, `timeout:` and `max_retries:` to the constructor to change them.
+The default base URL is `https://api-bdc.net`, the default timeout is 30 seconds, and idempotent GETs are tried at most three times (the first attempt plus up to two retries) on network errors and HTTP 500, 502, 503 and 504. Pass `base_url:`, `timeout:` and `max_retries:` to the constructor to change them. One client keeps its HTTP connection open; call `close` when you are finished with it.
 
 ## All endpoints
 
@@ -112,11 +112,11 @@ puts "#{place.locality}, #{place.country_name}"
 | Kind | When |
 |---|---|
 | `Configuration` | The API key is missing, or an argument fails a client-side check |
-| `InvalidKey` | HTTP 403 and the description indicates an invalid, missing or unauthorised key |
-| `QuotaExceeded` | HTTP 403 and the description indicates the quota or limit was exceeded |
-| `AccessDenied` | HTTP 403 when the description matches neither of the above |
+| `InvalidKey` | HTTP 403 and the description is "access denied or your quota limit has been exceeded" |
+| `QuotaExceeded` | HTTP 403 and the description contains both "monthly" and "reached" |
+| `AccessDenied` | Any other HTTP 403 |
 | `NotFound` | HTTP 404 |
-| `InvalidRequest` | HTTP 400 or 405, including an IP address the server rejects |
+| `InvalidRequest` | HTTP 400, 401 or 405, including an IP address the server rejects |
 | `Server` | HTTP 5xx after retries, or a success body that is not JSON |
 | `Network` | The connection failed or timed out |
 
@@ -164,7 +164,7 @@ bundle install
 ruby -c lib/bigdatacloud.rb
 gem build bigdatacloud.gemspec
 bundle exec ruby -Ilib spec/sdk_spec.rb
-python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs README.md
+python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs README.md --docs samples --docs spec
 ```
 
 Live tests call the API and are skipped unless `BIGDATACLOUD_API_KEY` is set. Publishing is a separate workflow that runs only when a `v*` tag is pushed, and only after the GitHub `release` environment is approved. Do not publish from a local checkout.

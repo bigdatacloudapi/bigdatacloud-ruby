@@ -7,6 +7,7 @@
 
 require "json"
 require "minitest/autorun"
+require "socket"
 require "uri"
 require "webrick"
 require "bigdatacloud"
@@ -366,12 +367,16 @@ class SdkTest < Minitest::Test
 
   def test_error_kinds
     samples = [
-      [403, '{"status":403,"description":"The API key is not valid"}', "InvalidKey"],
-      [403, '{"status":403,"description":"Monthly quota exceeded"}', "QuotaExceeded"],
-      [403, '{"status":403,"description":"access denied"}', "InvalidKey"],
+      [403, '{"status":403,"description":"The API key is not valid"}', "AccessDenied"],
+      [403, '{"status":403,"description":"Monthly quota exceeded"}', "AccessDenied"],
+      [403, '{"status":403,"description":"access denied"}', "AccessDenied"],
+      [403, '{"status":403,"description":"the maximum allowed amount of monthly api requests has been reached"}', "QuotaExceeded"],
+      [403, '{"status":403,"description":"access denied or your quota limit has been exceeded"}', "InvalidKey"],
       [403, '{"status":403,"description":"Forbidden"}', "AccessDenied"],
       [404, '{"status":404,"description":"no valid entry"}', "NotFound"],
       [400, '{"status":400,"description":"bad request"}', "InvalidRequest"],
+      [400, '{"status":401,"description":"invalid coordinates"}', "InvalidRequest"],
+      [401, '{"status":401,"description":"unauthorised"}', "InvalidRequest"],
       [405, '{"status":405,"description":"The requested IP address is not valid"}', "InvalidRequest"]
     ]
 
@@ -388,7 +393,7 @@ class SdkTest < Minitest::Test
   end
 
   def test_error_redacts_the_api_key
-    body = %({"status":403,"description":"invalid key #{KEY}"})
+    body = %({"status":403,"description":"access denied or your quota limit has been exceeded for #{KEY}"})
     with_server(->(_n, _req) { [403, body] }) do |base, _captured|
       error = assert_raises(BigDataCloud::Error) { client_for(base).ip_geolocation.get }
       assert_equal "InvalidKey", error.kind
@@ -397,6 +402,112 @@ class SdkTest < Minitest::Test
       refute_includes error.response_body, KEY
       assert_includes error.message, "test…"
     end
+  end
+
+  def test_api_key_whitespace_is_not_sent
+    body = File.read(File.join(FIXTURES, "user-risk.json"))
+    with_server(->(_n, _req) { [200, body] }) do |base, captured|
+      client_for(base, api_key: "  #{KEY}  \n").ip_geolocation.get_user_risk
+      assert_equal KEY, captured.fetch(0)[:api_key]
+    end
+  end
+
+  def test_a_timeout_makes_exactly_three_attempts
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    accepted = Queue.new
+    thread = Thread.new do
+      loop { accepted << server.accept }
+    rescue IOError, SystemCallError
+      nil
+    end
+    client = nil
+    begin
+      client = BigDataCloud::Client.new(
+        KEY,
+        base_url: "http://127.0.0.1:#{port}",
+        timeout: 0.2,
+        max_retries: 2,
+        sleeper: ->(_seconds) {}
+      )
+      error = assert_raises(BigDataCloud::Error) { client.ip_geolocation.get }
+      assert_equal "Network", error.kind
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 1
+      sleep 0.01 while accepted.size < 3 && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+      assert_equal 3, accepted.size
+    ensure
+      client&.close
+      server.close
+      thread.join(2)
+      accepted.size.times { accepted.pop.close rescue nil }
+    end
+  end
+
+  def test_a_503_makes_exactly_three_attempts
+    with_server(->(*) { [503, '{"description":"unavailable"}'] }) do |base, captured|
+      error = assert_raises(BigDataCloud::Error) do
+        client_for(
+          base,
+          max_retries: BigDataCloud::HttpClient::DEFAULT_MAX_RETRIES,
+          sleeper: ->(_seconds) {}
+        ).ip_geolocation.get
+      end
+      assert_equal "Server", error.kind
+      assert_equal 503, error.status_code
+      assert_equal 3, captured.length
+    end
+  end
+
+  def test_a_client_reuses_its_connection
+    body = File.read(File.join(FIXTURES, "user-risk.json"))
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    accepts = 0
+    mutex = Mutex.new
+    thread = Thread.new do
+      sock = server.accept
+      mutex.synchronize { accepts += 1 }
+      2.times do
+        loop do
+          line = sock.gets
+          break if line.nil? || line == "\r\n"
+        end
+        sock.write(
+          "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" \
+          "Content-Length: #{body.bytesize}\r\nConnection: keep-alive\r\n\r\n#{body}"
+        )
+      end
+    rescue IOError, SystemCallError
+      nil
+    end
+    client = nil
+    begin
+      client = BigDataCloud::Client.new(KEY, base_url: "http://127.0.0.1:#{port}", timeout: 2, max_retries: 0)
+      2.times { client.ip_geolocation.get_user_risk }
+      assert_equal 1, mutex.synchronize { accepts }
+    ensure
+      client&.close
+      server.close
+      thread.join(2)
+    end
+  end
+
+  def test_ipv6_address_counts_stay_exact
+    confidence = JSON.parse(File.read(File.join(FIXTURES, "ipv6-with-confidence.json")))
+    model = BigDataCloud::Models.build("ip-geolocation-with-confidence", confidence)
+    addresses = 4_835_703_278_458_516_698_824_704
+    assert_instance_of Integer, model.network.total_addresses
+    assert_equal addresses, model.network.total_addresses
+    assert_equal addresses.to_s, model.network.total_addresses.to_s
+
+    listing = JSON.parse(File.read(File.join(FIXTURES, "ipv6-network-by-cidr.json")))
+    networks = BigDataCloud::Models.build("network-by-cidr", listing)
+    announced = 39_614_081_257_132_168_796_771_975_168
+    assert_instance_of Integer, networks.networks[0].total_announced
+    assert_equal announced, networks.networks[0].total_announced
+    assert_equal announced, networks.networks[0].size
+    assert_instance_of Integer, networks.networks[1].total_addresses
+    assert_equal announced, networks.networks[1].total_addresses
   end
 
   def test_server_errors_are_retried_then_raised
@@ -408,7 +519,7 @@ class SdkTest < Minitest::Test
     end
     with_server(handler) do |base, captured|
       error = assert_raises(BigDataCloud::Error) do
-        BigDataCloud::Client.new(KEY, base_url: base, timeout: 2, max_retries: 1, sleeper: ->(seconds) { delays << seconds }).ip_geolocation.get
+        client_for(base, max_retries: 1, sleeper: ->(seconds) { delays << seconds }).ip_geolocation.get
       end
       assert_equal "Server", error.kind
       assert_equal 500, error.status_code
@@ -426,8 +537,8 @@ class SdkTest < Minitest::Test
       n < 3 ? [503, '{"status":503,"description":"busy"}'] : [200, body]
     end
     with_server(handler) do |base, captured|
-      model = BigDataCloud::Client.new(
-        KEY, base_url: base, timeout: 2, max_retries: 2, sleeper: ->(seconds) { delays << seconds }
+      model = client_for(
+        base, max_retries: 2, sleeper: ->(seconds) { delays << seconds }
       ).ip_geolocation.get_user_risk
       assert_equal 3, captured.length
       assert_equal 2, delays.length
@@ -574,8 +685,11 @@ class SdkTest < Minitest::Test
     Struct.new(:latitude, :longitude).new(latitude, longitude)
   end
 
-  def client_for(base)
-    BigDataCloud::Client.new(KEY, base_url: base, timeout: 2, max_retries: 0)
+  def client_for(base, api_key: KEY, **options)
+    options = { timeout: 2, max_retries: 0 }.merge(options)
+    client = BigDataCloud::Client.new(api_key, base_url: base, **options)
+    (@open_clients ||= []) << client
+    client
   end
 
   def live_client
@@ -628,6 +742,7 @@ class SdkTest < Minitest::Test
   end
 
   def with_server(handler)
+    @open_clients = []
     captured = []
     server = WEBrick::HTTPServer.new(
       BindAddress: "127.0.0.1",
@@ -662,6 +777,11 @@ class SdkTest < Minitest::Test
     begin
       yield "http://127.0.0.1:#{server.config[:Port]}", captured
     ensure
+      Array(@open_clients).each do |client|
+        client.close
+      rescue StandardError
+        nil
+      end
       server.shutdown
       thread.join(2)
     end

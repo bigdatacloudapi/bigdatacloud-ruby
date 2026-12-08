@@ -21,7 +21,7 @@ jobs:
       matrix:
         ruby: ["3.3", "3.4", "4.0"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
@@ -36,7 +36,26 @@ jobs:
           # Live tests stay skipped. The live job is the only place the secret is set.
           BIGDATACLOUD_API_KEY: ""
       - name: Coverage check
-        run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs README.md
+        run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs README.md --docs samples --docs spec
+      - name: Coverage check rejects an unknown endpoint
+        run: |
+          set +e
+          tmp=$(mktemp -d)
+          printf '%s\n' 'See /data/not-a-public-endpoint.' > "$tmp/note.md"
+          output=$(python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs "$tmp" 2>&1)
+          status=$?
+          rm -rf "$tmp"
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ]; then
+            echo "expected the coverage check to fail on an unknown /data/ path"
+            exit 1
+          fi
+          printf '%s\n' "$output" | grep -F 'not-a-public-endpoint'
+          if [ "$?" -ne 0 ]; then
+            echo "expected the unknown path to be reported"
+            exit 1
+          fi
+          exit 0
 
   live:
     name: Live API
@@ -46,7 +65,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"

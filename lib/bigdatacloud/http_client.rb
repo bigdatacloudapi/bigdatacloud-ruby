@@ -6,13 +6,16 @@ require "openssl"
 require "uri"
 
 module BigDataCloud
-  # Net::HTTP transport. Each call opens its own connection, so a client can
-  # be shared across threads. The API key is sent only in the x-bdc-key header.
+  # Net::HTTP transport. One connection is kept alive and guarded by a mutex,
+  # so a client can be shared across threads. The API key is sent only in the
+  # x-bdc-key header.
   class HttpClient
     DEFAULT_BASE_URL = "https://api-bdc.net"
     DEFAULT_TIMEOUT = 30
     DEFAULT_MAX_RETRIES = 2
     RETRYABLE_STATUSES = [500, 502, 503, 504].freeze
+    # The live 403 body for a missing, invalid, blacklisted or not-entitled key.
+    GENERIC_DENIED = "access denied or your quota limit has been exceeded"
     NETWORK_ERRORS = [
       Timeout::Error,
       SocketError,
@@ -29,15 +32,23 @@ module BigDataCloud
 
     def initialize(api_key, base_url: DEFAULT_BASE_URL, timeout: DEFAULT_TIMEOUT,
                    max_retries: DEFAULT_MAX_RETRIES, sleeper: nil)
-      if api_key.nil? || api_key.to_s.strip.empty?
+      @api_key = api_key.to_s.strip
+      if @api_key.empty?
         raise ConfigurationError, "api_key must not be empty"
       end
 
-      @api_key = api_key.to_s
       @base_url = normalise_base_url(base_url)
       @timeout = positive_number(timeout, "timeout")
       @max_retries = non_negative_integer(max_retries, "max_retries")
       @sleeper = sleeper || ->(seconds) { sleep(seconds) }
+      @mutex = Mutex.new
+      @connection = nil
+      @origin = nil
+    end
+
+    # Closes the kept-alive connection. Safe to call more than once.
+    def close
+      @mutex.synchronize { finish_connection }
     end
 
     # GETs a path under /data/ and returns the parsed JSON.
@@ -151,16 +162,50 @@ module BigDataCloud
     end
 
     def execute(uri)
+      @mutex.synchronize do
+        http = connection_for(uri)
+        request = Net::HTTP::Get.new(uri)
+        request["Accept"] = "application/json"
+        request["User-Agent"] = USER_AGENT
+        request["x-bdc-key"] = @api_key
+        begin
+          http.request(request)
+        rescue *NETWORK_ERRORS
+          finish_connection
+          raise
+        end
+      end
+    end
+
+    def connection_for(uri)
+      ssl = uri.scheme == "https"
+      origin = [uri.host, uri.port, ssl]
+      return @connection if @connection&.started? && @origin == origin
+
+      finish_connection
       http = Net::HTTP.new(uri.host, uri.port)
-      http.use_ssl = uri.scheme == "https"
+      http.use_ssl = ssl
       http.read_timeout = @timeout
       http.open_timeout = @timeout
+      # Net::HTTP retries an idempotent request once on its own. Leave that at
+      # zero so max_retries on this client is the only retry budget.
+      http.max_retries = 0
+      http.keep_alive_timeout = 30
+      http.start
+      @connection = http
+      @origin = origin
+      http
+    end
 
-      request = Net::HTTP::Get.new(uri)
-      request["Accept"] = "application/json"
-      request["User-Agent"] = USER_AGENT
-      request["x-bdc-key"] = @api_key
-      http.request(request)
+    def finish_connection
+      http = @connection
+      @connection = nil
+      @origin = nil
+      return unless http&.started?
+
+      http.finish
+    rescue StandardError
+      nil
     end
 
     def decode_success(response, path)
@@ -219,7 +264,7 @@ module BigDataCloud
     def classify(code, description)
       case code
       when 404 then "NotFound"
-      when 400, 405 then "InvalidRequest"
+      when 400, 401, 405 then "InvalidRequest"
       when 403 then classify_forbidden(description)
       when 500..599 then "Server"
       else
@@ -227,23 +272,16 @@ module BigDataCloud
       end
     end
 
-    # Quota wording wins when the text is about a limit. A key problem is
-    # recognised from "key", "unauthori" or a bare "access denied".
+    # "monthly" and "reached" together mean the monthly quota is used up.
+    # The generic access-denied sentence means the key is missing, invalid,
+    # blacklisted or not entitled. Any other 403 is AccessDenied. The word
+    # "quota" on its own decides nothing.
     def classify_forbidden(description)
       text = description.to_s.downcase
-      quota = text.match?(/quota|limit|exceed/)
-      keyish = text.match?(/key|unauthori/)
-      denied = text.match?(/access denied/)
+      return "QuotaExceeded" if text.include?("monthly") && text.include?("reached")
+      return "InvalidKey" if text.include?(GENERIC_DENIED)
 
-      if keyish && !quota
-        "InvalidKey"
-      elsif quota
-        "QuotaExceeded"
-      elsif denied
-        "InvalidKey"
-      else
-        "AccessDenied"
-      end
+      "AccessDenied"
     end
 
     def redact(text)
