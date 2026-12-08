@@ -1,114 +1,170 @@
 # BigDataCloud Ruby SDK
 
+Official Ruby client for the [BigDataCloud](https://www.bigdatacloud.com) keyed APIs: IP Geolocation, Reverse Geocoding, Phone and Email Verification, and Network Engineering.
+
 [![Gem Version](https://img.shields.io/gem/v/bigdatacloud)](https://rubygems.org/gems/bigdatacloud)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Ruby](https://img.shields.io/badge/Ruby-3.0%2B-red)](https://www.ruby-lang.org)
+[![CI](https://github.com/bigdatacloudapi/bigdatacloud-ruby/actions/workflows/ci.yml/badge.svg)](https://github.com/bigdatacloudapi/bigdatacloud-ruby/actions/workflows/ci.yml)
+[![Licence: MIT](https://img.shields.io/badge/Licence-MIT-yellow.svg)](LICENSE)
+[![Ruby](https://img.shields.io/badge/Ruby-3.3%2B-red)](https://www.ruby-lang.org)
 
-Official Ruby SDK for [BigDataCloud](https://www.bigdatacloud.com) APIs. Strongly-typed client for IP Geolocation, Reverse Geocoding, Phone & Email Verification, and Network Engineering.
+Zero runtime dependencies. The client uses the standard library (`net/http` and `json`) only.
 
-Zero external dependencies — stdlib `net/http` and `json` only.
+## Get an API key
 
-## Installation
+Create a key at [bigdatacloud.com/login](https://www.bigdatacloud.com/login). No credit card is required. The key is for server-side use.
+
+## Install
+
+Requires Ruby 3.3 or newer. Continuous integration covers Ruby 3.3, 3.4 and 4.0.
 
 ```bash
 gem install bigdatacloud
 ```
 
-Or add to your `Gemfile`:
-
-```ruby
-gem "bigdatacloud"
-```
-
-## API Key
-
-Get a free API key at [bigdatacloud.com/login](https://www.bigdatacloud.com/login). No credit card required.
-
-```bash
-export BIGDATACLOUD_API_KEY=your-key-here
-```
-
-## Quick Start
+## Quick start
 
 ```ruby
 require "bigdatacloud"
-
-# Reads BIGDATACLOUD_API_KEY from environment
 client = BigDataCloud::Client.from_environment
-
-# Or pass the key directly
-# client = BigDataCloud::Client.new("your-key-here")
-
-# IP Geolocation
-geo = client.ip_geolocation.get(ip: "1.1.1.1")
-puts "#{geo.location.city}, #{geo.country.name}"
-
-# Reverse Geocoding
-place = client.reverse_geocoding.reverse_geocode(-33.87, 151.21)
-puts "#{place.city}, #{place.country_name}"
-
-# Phone Validation — country_code is required
-phone = client.verification.validate_phone("+61412345678", "AU")
-puts "Valid: #{phone.is_valid}, Type: #{phone.line_type}"
-
-# Email Verification
-email = client.verification.verify_email("user@example.com")
-puts "Valid: #{email.is_valid}, Disposable: #{email.is_disposable}"
+geo = client.ip_geolocation.get(ip: "54.91.86.70")
+puts "#{geo.country.name}, #{geo.location.city}"
 ```
 
-## Confidence Area
+The client reads the API key from the `BIGDATACLOUD_API_KEY` environment variable.
 
-The `confidence_area` field may encode multiple polygons. Use the helper:
+## Authentication
+
+Set `BIGDATACLOUD_API_KEY` in the environment, or pass the key to `BigDataCloud::Client.new`. Every request sends it in the `x-bdc-key` header. The key is never placed in the query string, a log line or an exception message.
+
+Do not put the key in browser or mobile code. The keyed API is server-side only. For browsers and apps, use the keyless client-side libraries listed on the [free API page](https://www.bigdatacloud.com/free-api) and the [SDK page](https://www.bigdatacloud.com/docs/sdks).
+
+The default base URL is `https://api-bdc.net`, the default timeout is 30 seconds, and idempotent GETs are retried up to twice on network errors and HTTP 500, 502, 503 and 504. Pass `base_url:`, `timeout:` and `max_retries:` to the constructor to change them.
+
+## All endpoints
+
+Ruby method names are snake_case. Call them on the group in the first column: `client.ip_geolocation`, `client.network_engineering`, `client.verification` or `client.reverse_geocoding`.
+
+| Group | Method | Endpoint | Docs |
+|---|---|---|---|
+| ipGeolocation | `get_asn_info` | `/data/asn-info` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/asn-short-info-api) |
+| ipGeolocation | `get_country_by_ip` | `/data/country-by-ip` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/country-by-ip-address-api) |
+| ipGeolocation | `get_country_info` | `/data/country-info` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/country-info-api) |
+| ipGeolocation | `get_hazard_report` | `/data/hazard-report` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/hazard-report-api) |
+| ipGeolocation | `get` | `/data/ip-geolocation` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/ip-address-geolocation-api) |
+| ipGeolocation | `get_full` | `/data/ip-geolocation-full` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/ip-address-geolocation-with-confidence-area-and-hazard-report-api) |
+| ipGeolocation | `get_with_confidence_area` | `/data/ip-geolocation-with-confidence` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/ip-address-geolocation-with-confidence-area-api) |
+| ipGeolocation | `get_network_by_ip` | `/data/network-by-ip` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/network-by-ip-address-api) |
+| ipGeolocation | `get_timezone_by_ip` | `/data/timezone-by-ip` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/timezone-by-ip-address-api) |
+| ipGeolocation | `get_timezone_by_iana_id` | `/data/timezone-info` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/timezone-info-api) |
+| ipGeolocation | `parse_user_agent` | `/data/user-agent-info` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/user-agent-parser-api) |
+| ipGeolocation | `get_user_risk` | `/data/user-risk` | [docs](https://www.bigdatacloud.com/docs/ip-geolocation/user-risk-api) |
+| networkEngineering | `get_asn_info_full` | `/data/asn-info-full` | [docs](https://www.bigdatacloud.com/docs/network-engineering/asn-info-extended-api) |
+| networkEngineering | `get_receiving_from` | `/data/asn-info-receiving-from` | [docs](https://www.bigdatacloud.com/docs/network-engineering/asn-info-receiving-from) |
+| networkEngineering | `get_transit_to` | `/data/asn-info-transit-to` | [docs](https://www.bigdatacloud.com/docs/network-engineering/asn-info-transit-to) |
+| networkEngineering | `get_asn_rank_list` | `/data/asn-rank-list` | [docs](https://www.bigdatacloud.com/docs/network-engineering/asn-rank-list) |
+| networkEngineering | `get_bgp_prefixes` | `/data/prefixes-list` | [docs](https://www.bigdatacloud.com/docs/network-engineering/bgp-active-prefixes-api) |
+| networkEngineering | `get_address_space_stats_ipv4` | `/data/address-space-stats-ipv4` | [docs](https://www.bigdatacloud.com/docs/network-engineering/ipv4-address-space-monitoring-api) |
+| networkEngineering | `get_networks_by_cidr` | `/data/network-by-cidr` | [docs](https://www.bigdatacloud.com/docs/network-engineering/networks-by-cidr-api) |
+| networkEngineering | `get_tor_exit_nodes` | `/data/tor-exit-nodes-list` | [docs](https://www.bigdatacloud.com/docs/network-engineering/tor-exit-nodes-geolocated-api) |
+| verification | `verify_email` | `/data/email-verify` | [docs](https://www.bigdatacloud.com/docs/phone-email-verification/email-verify-api) |
+| verification | `validate_phone` | `/data/phone-number-validate` | [docs](https://www.bigdatacloud.com/docs/phone-email-verification/phone-number-validation-api) |
+| verification | `validate_phone_by_ip` | `/data/phone-number-validate-by-ip` | [docs](https://www.bigdatacloud.com/docs/phone-email-verification/phone-number-validation-by-ip-address-api) |
+| reverseGeocoding | `reverse_geocode` | `/data/reverse-geocode` | [docs](https://www.bigdatacloud.com/docs/reverse-geocoding/reverse-geocode-to-city-api) |
+| reverseGeocoding | `reverse_geocode_with_timezone` | `/data/reverse-geocode-with-timezone` | [docs](https://www.bigdatacloud.com/docs/reverse-geocoding/reverse-geocode-with-timezone) |
+| reverseGeocoding | `get_timezone_by_location` | `/data/timezone-by-location` | [docs](https://www.bigdatacloud.com/docs/reverse-geocoding/timezone-by-location-api) |
+
+Optional parameters are omitted unless you set them. The server then applies its own defaults. `get_receiving_from` and `get_transit_to` are the exception: `batch_size` defaults to 10 and `offset` defaults to 0, and both are always sent. Omit `ip` on an IP endpoint to geolocate the caller.
+
+## Common recipes
+
+Confidence areas can contain several polygons in one flat list. Split the list before drawing it.
 
 ```ruby
-geo = client.ip_geolocation.get_with_confidence_area(ip: "1.1.1.1")
-polygons = BigDataCloud::ConfidenceArea.split_into_polygons(geo.confidence_area)
-polygons.each_with_index do |ring, i|
-  puts "Ring #{i + 1}: #{ring.size} points"
-end
+geo = client.ip_geolocation.get_with_confidence_area(ip: "54.91.86.70")
+rings = BigDataCloud::ConfidenceArea.split_into_polygons(geo.confidence_area)
+rings.each_with_index { |ring, index| puts "Ring #{index + 1}: #{ring.size} points" }
 ```
 
-## Available APIs
-
-| Client | Methods |
-|--------|---------|
-| `client.ip_geolocation` | `get`, `get_with_confidence_area`, `get_full`, `get_country_by_ip`, `get_country_info`, `get_all_countries`, `get_hazard_report`, `get_user_risk`, `get_asn_info`, `get_network_by_ip`, `get_timezone_by_iana_id`, `get_timezone_by_ip`, `parse_user_agent` |
-| `client.reverse_geocoding` | `reverse_geocode`, `reverse_geocode_with_timezone`, `get_timezone_by_location` |
-| `client.verification` | `validate_phone`, `validate_phone_by_ip`, `verify_email` |
-| `client.network_engineering` | `get_asn_info_full`, `get_receiving_from`, `get_transit_to`, `get_bgp_prefixes`, `get_networks_by_cidr`, `get_asn_rank_list`, `get_tor_exit_nodes` |
-
-## Phone Validation
-
-Both methods require explicit country context — never uses server IP silently:
+Page through a list endpoint with `batch_size` and `offset`.
 
 ```ruby
-# You know the country
-phone = client.verification.validate_phone("+61412345678", "AU")
-
-# You know the end user's IP (pass their IP, not your server's)
-phone = client.verification.validate_phone_by_ip("0412345678", user_ip)
+page = client.network_engineering.get_receiving_from("AS14618", batch_size: 10, offset: 0)
+Array(page.receiving_from).each { |peer| puts "#{peer.asn} #{peer.organisation}" }
 ```
 
-## Error Handling
+Read a hazard report. Boolean fields are `nil` when the server omits them. `is_anycast` is one of those fields.
+
+```ruby
+hazard = client.ip_geolocation.get_hazard_report(ip: "54.91.86.70")
+puts hazard.is_known_as_vpn
+puts hazard.is_anycast
+```
+
+Reverse geocode a WGS 84 coordinate. Latitude must be between -90 and 90, and longitude between -180 and 180.
+
+```ruby
+place = client.reverse_geocoding.reverse_geocode(-34.93129, 138.59669)
+puts "#{place.locality}, #{place.country_name}"
+```
+
+## Errors
+
+| Kind | When |
+|---|---|
+| `Configuration` | The API key is missing, or an argument fails a client-side check |
+| `InvalidKey` | HTTP 403 and the description indicates an invalid, missing or unauthorised key |
+| `QuotaExceeded` | HTTP 403 and the description indicates the quota or limit was exceeded |
+| `AccessDenied` | HTTP 403 when the description matches neither of the above |
+| `NotFound` | HTTP 404 |
+| `InvalidRequest` | HTTP 400 or 405, including an IP address the server rejects |
+| `Server` | HTTP 5xx after retries, or a success body that is not JSON |
+| `Network` | The connection failed or timed out |
 
 ```ruby
 begin
-  geo = client.ip_geolocation.get(ip: "1.1.1.1")
+  geo = client.ip_geolocation.get(ip: "54.91.86.70")
 rescue BigDataCloud::Error => e
-  puts "API error #{e.status_code}: #{e.message}"
+  puts "#{e.kind} #{e.status_code}: #{e.description}"
 end
 ```
 
-## Samples
+`e.path` is the request path and `e.response_body` is the raw body. Neither includes the API key.
 
-```bash
-export BIGDATACLOUD_API_KEY=your-key-here
-ruby samples/ip_geolocation.rb
-ruby samples/reverse_geocoding.rb
-ruby samples/verification.rb
-ruby samples/network_engineering.rb
+## Raw and extra fields
+
+Every response keeps the parsed JSON on `raw`. Documented fields are also available as snake_case methods. A field this version does not model yet is left on `extra` for the object it appeared in, including nested objects.
+
+```ruby
+geo = client.ip_geolocation.get(ip: "54.91.86.70")
+geo.raw["zzUnknownFutureField"]
+geo.extra["zzUnknownFutureField"]
+geo.country.extra["someFutureField"]
 ```
 
-## License
+For a path under `/data/` that the client does not wrap yet, call `client.request("/data/ip-geolocation", "ip" => "54.91.86.70")`. It returns the parsed JSON.
 
-MIT — see [LICENSE](LICENSE).
+## Versioning and changelog
+
+This repository is version 2.0.0. The badge above shows the latest version published to RubyGems, which can lag this repository until a release is approved. Versions follow [semantic versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md).
+
+`get_asn_info_extended` is a deprecated alias of `get_asn_info_full`. On `get_bgp_prefixes`, the `ipv4:` keyword is a deprecated alias of `isv4:`.
+
+## Support and licence
+
+Questions: [support@bigdatacloud.com](mailto:support@bigdatacloud.com).
+
+API documentation: [bigdatacloud.com/docs](https://www.bigdatacloud.com/docs).
+
+MIT licence. See [LICENSE](LICENSE).
+
+## Contributing
+
+```bash
+bundle install
+ruby -c lib/bigdatacloud.rb
+gem build bigdatacloud.gemspec
+bundle exec ruby -Ilib spec/sdk_spec.rb
+python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src lib --docs README.md
+```
+
+Live tests call the API and are skipped unless `BIGDATACLOUD_API_KEY` is set. Publishing is a separate workflow that runs only when a `v*` tag is pushed, and only after the GitHub `release` environment is approved. Do not publish from a local checkout.
