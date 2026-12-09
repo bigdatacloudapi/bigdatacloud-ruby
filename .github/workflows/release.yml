@@ -24,7 +24,13 @@ jobs:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
       - name: Tag matches the gem version
-        run: ruby -Ilib -e 'require "bigdatacloud/version"; tag = ENV.fetch("GITHUB_REF_NAME").sub(/\Av/, ""); abort("tag #{tag} does not match #{BigDataCloud::VERSION}") unless tag == BigDataCloud::VERSION'
+        run: |
+          version=$(ruby -Ilib -e 'require "bigdatacloud/version"; print BigDataCloud::VERSION')
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "tag ${tag} does not match ${version}"
+            exit 1
+          fi
       - name: Syntax check
         run: find lib spec samples -name '*.rb' -print0 | xargs -0 -n1 ruby -c
       - name: Build
@@ -72,7 +78,13 @@ jobs:
           ruby-version: "3.4"
           bundler-cache: true
       - name: Tag matches the gem version
-        run: ruby -Ilib -e 'require "bigdatacloud/version"; tag = ENV.fetch("GITHUB_REF_NAME").sub(/\Av/, ""); abort("tag #{tag} does not match #{BigDataCloud::VERSION}") unless tag == BigDataCloud::VERSION'
+        run: |
+          version=$(ruby -Ilib -e 'require "bigdatacloud/version"; print BigDataCloud::VERSION')
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "tag ${tag} does not match ${version}"
+            exit 1
+          fi
       # OIDC trusted publishing. To use an API key instead, pass
       # api-token: ${{ secrets.RUBYGEMS_API_KEY }} to this step.
       - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
