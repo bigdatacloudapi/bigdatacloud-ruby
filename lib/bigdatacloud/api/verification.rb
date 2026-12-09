@@ -1,40 +1,47 @@
+# frozen_string_literal: true
+
 module BigDataCloud
   module Api
-    # Phone & Email Verification package — 3 endpoints.
+    # Phone and email verification. Three keyed endpoints.
     class Verification
+      include Request
+      include SafeInspect
+
       def initialize(http)
         @http = http
       end
 
-      # Validates a phone number. +country_code+ (e.g. "AU") is required.
-      # If you know the caller's IP but not their country, use #validate_phone_by_ip instead.
-      def validate_phone(phone_number, country_code)
-        raise ArgumentError, "phone_number must not be empty" if phone_number.to_s.strip.empty?
-        raise ArgumentError,
-              'country_code is required for validate_phone (e.g. "AU"). ' \
-              "If you know the caller's IP, use validate_phone_by_ip instead." if country_code.to_s.strip.empty?
-        Models::PhoneValidationResponse.new(
-          @http.get("phone-number-validate", { number: phone_number, countryCode: country_code })
+      # Validates a phone number in a known country. +country_code+ is the ISO code, for example "au".
+      def validate_phone(number, country_code, locality_language: nil)
+        fetch(
+          "phone-number-validate",
+          "number" => Params.required!(number, "number"),
+          "countryCode" => Params.required!(country_code, "countryCode"),
+          "localityLanguage" => locality_language
         )
       end
 
-      # Validates a phone number using +ip+ for country detection.
-      # +ip+ must be the end user's IP address — never the server's.
-      def validate_phone_by_ip(phone_number, ip)
-        raise ArgumentError, "phone_number must not be empty" if phone_number.to_s.strip.empty?
-        raise ArgumentError,
-              "ip is required for validate_phone_by_ip — pass the end user's IP. " \
-              "If you know the country, use validate_phone instead." if ip.to_s.strip.empty?
-        Models::PhoneValidationResponse.new(
-          @http.get("phone-number-validate-by-ip", { number: phone_number, ip: ip })
+      # Validates a phone number. Pass +ip+ (positional or keyword) to select the country.
+      # Omit +ip+ and the server uses the caller's address.
+      def validate_phone_by_ip(number, *positional, ip: nil, locality_language: nil)
+        if positional.length > 1 || (positional.any? && !ip.nil?)
+          raise ConfigurationError, "ip must be passed once"
+        end
+        ip = positional.first unless positional.empty?
+
+        fetch(
+          "phone-number-validate-by-ip",
+          "number" => Params.required!(number, "number"),
+          "ip" => ip,
+          "localityLanguage" => locality_language
         )
       end
 
-      # Verifies an email address — checks syntax, mail server, and disposable status.
+      # Checks syntax, the mail server and whether the domain is disposable.
       def verify_email(email_address)
-        raise ArgumentError, "email_address must not be empty" if email_address.to_s.strip.empty?
-        Models::EmailVerificationResponse.new(
-          @http.get("email-verify", { emailAddress: email_address })
+        fetch(
+          "email-verify",
+          "emailAddress" => Params.required!(email_address, "emailAddress")
         )
       end
     end

@@ -10,13 +10,15 @@ Gem::Specification.new do |spec|
   spec.homepage    = "https://www.bigdatacloud.com"
   spec.license     = "MIT"
 
-  spec.required_ruby_version = ">= 3.0"
+  spec.required_ruby_version = ">= 3.3"
 
   spec.metadata = {
-    "homepage_uri"    => spec.homepage,
-    "source_code_uri" => "https://github.com/bigdatacloudapi/bigdatacloud-ruby",
+    "homepage_uri"      => spec.homepage,
+    "source_code_uri"   => "https://github.com/bigdatacloudapi/bigdatacloud-ruby",
     "documentation_uri" => "https://www.bigdatacloud.com/docs/sdks",
-    "changelog_uri"   => "https://github.com/bigdatacloudapi/bigdatacloud-ruby/blob/main/CHANGELOG.md",
+    "changelog_uri"     => "https://github.com/bigdatacloudapi/bigdatacloud-ruby/blob/main/CHANGELOG.md",
+    "allowed_push_host" => "https://rubygems.org",
+    "rubygems_mfa_required" => "true",
   }
 
   spec.files = Dir["lib/**/*.rb", "LICENSE", "README.md", "CHANGELOG.md"]

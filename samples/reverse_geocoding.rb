@@ -1,38 +1,27 @@
 #!/usr/bin/env ruby
-# BigDataCloud — Reverse Geocoding Sample
+# BigDataCloud — Reverse Geocoding sample
+# Run: BIGDATACLOUD_API_KEY=your-key ruby samples/reverse_geocoding.rb
+
 $LOAD_PATH.unshift File.join(__dir__, "../lib")
 require "bigdatacloud"
 
 client = BigDataCloud::Client.from_environment
+api = client.reverse_geocoding
+latitude = BigDataCloud::EXAMPLE_LATITUDE
+longitude = BigDataCloud::EXAMPLE_LONGITUDE
 
-puts "=== Reverse Geocode ==="
-r = client.reverse_geocoding.reverse_geocode(-33.8688, 151.2093)
-puts "City:        #{r.city}"
-puts "Subdivision: #{r.principal_subdivision} (#{r.principal_subdivision_code})"
-puts "Country:     #{r.country_name} (#{r.country_code})"
-puts "Postcode:    #{r.postcode}"
-puts "Plus Code:   #{r.plus_code}"
-puts "Administrative hierarchy:"
-r.locality_info.administrative.each { |a| puts "  Level #{a.admin_level}: #{a.name} (#{a.iso_code})" }
+puts "=== Reverse geocode ==="
+place = api.reverse_geocode(latitude, longitude)
+puts "Locality:    #{place.locality}"
+puts "City:        #{place.city}"
+puts "Subdivision: #{place.principal_subdivision}"
+puts "Country:     #{place.country_name} (#{place.country_code})"
 
-puts "\n=== Reverse Geocode with Timezone ==="
-rt = client.reverse_geocoding.reverse_geocode_with_timezone(35.6762, 139.6503)
-puts "City:       #{rt.city}"
-puts "Country:    #{rt.country_name}"
-puts "Timezone:   #{rt.time_zone.iana_time_id}"
-puts "UTC Offset: #{rt.time_zone.utc_offset}"
-puts "DST:        #{rt.time_zone.is_daylight_saving_time}"
-puts "Local Time: #{rt.time_zone.local_time}"
+puts "\n=== Reverse geocode with time zone ==="
+with_zone = api.reverse_geocode_with_timezone(latitude, longitude)
+puts "Locality: #{with_zone.locality}"
+puts "Zone:     #{with_zone.time_zone.iana_time_id} #{with_zone.time_zone.utc_offset}"
 
-puts "\n=== Reverse Geocode in Japanese ==="
-ja = client.reverse_geocoding.reverse_geocode(35.6762, 139.6503, locality_language: "ja")
-puts "City:        #{ja.city}"
-puts "Subdivision: #{ja.principal_subdivision}"
-puts "Country:     #{ja.country_name}"
-
-puts "\n=== Timezone by Location ==="
-tz = client.reverse_geocoding.get_timezone_by_location(-33.8688, 151.2093)
-puts "IANA ID:    #{tz.iana_time_id}"
-puts "Display:    #{tz.display_name}"
-puts "UTC Offset: #{tz.utc_offset}"
-puts "Local Time: #{tz.local_time}"
+puts "\n=== Time zone by location ==="
+zone = api.get_timezone_by_location(latitude, longitude)
+puts "#{zone.iana_time_id} #{zone.effective_time_zone_full} #{zone.local_time}"

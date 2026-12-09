@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module BigDataCloud
   # Helper for working with confidence area point arrays.
   #
@@ -5,7 +7,7 @@ module BigDataCloud
   # Do NOT treat the entire array as a single polygon ring.
   #
   # @example
-  #   geo = client.ip_geolocation.get_with_confidence_area("1.1.1.1")
+  #   geo = client.ip_geolocation.get_with_confidence_area(ip: BigDataCloud::EXAMPLE_IP)
   #   polygons = BigDataCloud::ConfidenceArea.split_into_polygons(geo.confidence_area)
   #   polygons.each_with_index do |ring, i|
   #     puts "Ring #{i + 1}: #{ring.size} points"
@@ -13,8 +15,8 @@ module BigDataCloud
   module ConfidenceArea
     # Splits a flat confidence area point list into individual closed polygon rings.
     #
-    # @param points [Array<Models::GeoPoint>] Raw confidence_area from the API.
-    # @return [Array<Array<Models::GeoPoint>>] Array of closed polygon rings.
+    # @param points [Array] Raw confidence_area points, each with latitude and longitude.
+    # @return [Array<Array>] Closed polygon rings.
     def self.split_into_polygons(points)
       return [] if points.nil? || points.empty?
 

@@ -1,93 +1,109 @@
+# frozen_string_literal: true
+
 module BigDataCloud
   module Api
-    # IP Geolocation package — 13 endpoints.
+    # IP Geolocation package. Twelve keyed endpoints.
     class IpGeolocation
+      include Request
+      include SafeInspect
+
       def initialize(http)
         @http = http
       end
 
-      # Returns geolocation data for an IP address. Pass nil to use the caller's IP.
-      def get(ip: nil, locality_language: "en")
-        Models::IpGeolocationResponse.new(
-          @http.get("ip-geolocation", { ip: ip, localityLanguage: locality_language })
+      # Geolocation for an IP address. Omit +ip+ to geolocate the caller.
+      def get(ip: nil, locality_language: nil)
+        fetch("ip-geolocation", "ip" => ip, "localityLanguage" => locality_language)
+      end
+
+      # Geolocation plus the confidence-area polygon list.
+      def get_with_confidence_area(ip: nil, locality_language: nil)
+        fetch(
+          "ip-geolocation-with-confidence",
+          "ip" => ip, "localityLanguage" => locality_language
         )
       end
 
-      # Returns geolocation including confidence area polygon(s).
-      def get_with_confidence_area(ip: nil, locality_language: "en")
-        Models::IpGeolocationWithConfidenceAreaResponse.new(
-          @http.get("ip-geolocation-with-confidence", { ip: ip, localityLanguage: locality_language })
+      # Geolocation, confidence area and hazard report.
+      def get_full(ip: nil, locality_language: nil)
+        fetch("ip-geolocation-full", "ip" => ip, "localityLanguage" => locality_language)
+      end
+
+      # Country for an IP address, including the surrounding response fields.
+      def get_country_by_ip(ip: nil, locality_language: nil)
+        fetch("country-by-ip", "ip" => ip, "localityLanguage" => locality_language)
+      end
+
+      # Country reference data for an ISO code such as "AU".
+      def get_country_info(code, locality_language: nil)
+        fetch(
+          "country-info",
+          "code" => Params.required!(code, "code"),
+          "localityLanguage" => locality_language
         )
       end
 
-      # Returns full geolocation including confidence area and hazard report.
-      def get_full(ip: nil, locality_language: "en")
-        Models::IpGeolocationFullResponse.new(
-          @http.get("ip-geolocation-full", { ip: ip, localityLanguage: locality_language })
-        )
-      end
-
-      # Returns country information for an IP address.
-      def get_country_by_ip(ip: nil, locality_language: "en")
-        data = @http.get("country-by-ip", { ip: ip, localityLanguage: locality_language })
-        Models::CountryInfo.new(data["country"] || data)
-      end
-
-      # Returns detailed information about a country by ISO code.
-      def get_country_info(country_code, locality_language: "en")
-        Models::CountryInfo.new(
-          @http.get("country-info", { code: country_code, localityLanguage: locality_language })
-        )
-      end
-
-      # Returns a list of all countries with full details.
-      def get_all_countries(locality_language: "en")
-        data = @http.get("countries", { localityLanguage: locality_language })
-        Array(data).map { |c| Models::CountryInfo.new(c) }
-      end
-
-      # Returns a detailed hazard and threat report for an IP address.
+      # Hazard and hosting signals for an IP address.
+      # +is_anycast+ is nil when the server omits it.
       def get_hazard_report(ip: nil)
-        Models::HazardReport.new(@http.get("hazard-report", { ip: ip }))
+        fetch("hazard-report", "ip" => ip)
       end
 
-      # Returns a risk assessment suitable for e-commerce and sign-up flows.
+      # Risk band for sign-up and checkout flows.
       def get_user_risk(ip: nil)
-        Models::UserRisk.new(@http.get("user-risk", { ip: ip }))
+        fetch("user-risk", "ip" => ip)
       end
 
-      # Returns short ASN information (no peers/transit lists).
-      def get_asn_info(asn, locality_language: "en")
-        Models::AsnInfoResponse.new(
-          @http.get("asn-info", { asn: asn, localityLanguage: locality_language })
+      # Short ASN record. +asn+ is the prefixed number, for example "AS14618".
+      def get_asn_info(asn, locality_language: nil)
+        fetch(
+          "asn-info",
+          "asn" => Params.required!(asn, "asn"),
+          "localityLanguage" => locality_language
         )
       end
 
-      # Returns detailed network information for an IP address.
-      def get_network_by_ip(ip, locality_language: "en")
-        Models::NetworkByIpResponse.new(
-          @http.get("network-by-ip", { ip: ip, localityLanguage: locality_language })
+      # Network registration for an IP address. +ip+ may be positional or a keyword.
+      def get_network_by_ip(*positional, ip: nil, locality_language: nil)
+        ip = one_positional(positional, ip, "ip")
+        fetch("network-by-ip", "ip" => ip, "localityLanguage" => locality_language)
+      end
+
+      # Time zone for an IANA identifier such as "Australia/Adelaide".
+      def get_timezone_by_iana_id(time_zone_id, utc_reference: nil)
+        fetch(
+          "timezone-info",
+          "timeZoneId" => Params.required!(time_zone_id, "timeZoneId"),
+          "utcReference" => Params.integer!(utc_reference, "utcReference")
         )
       end
 
-      # Returns timezone information for an IANA timezone ID (e.g. "Australia/Sydney").
-      def get_timezone_by_iana_id(iana_time_zone_id)
-        Models::TimezoneResponse.new(
-          @http.get("timezone-info", { timeZoneId: iana_time_zone_id })
+      # Time zone for an IP address.
+      def get_timezone_by_ip(ip: nil, utc_reference: nil)
+        fetch(
+          "timezone-by-ip",
+          "ip" => ip,
+          "utcReference" => Params.integer!(utc_reference, "utcReference")
         )
       end
 
-      # Returns timezone information for an IP address.
-      def get_timezone_by_ip(ip: nil)
-        Models::TimezoneResponse.new(@http.get("timezone-by-ip", { ip: ip }))
+      # Device, OS and browser details for a User-Agent string.
+      def parse_user_agent(user_agent_raw)
+        fetch(
+          "user-agent-info",
+          "userAgentRaw" => Params.required!(user_agent_raw, "userAgentRaw")
+        )
       end
 
-      # Parses a User-Agent string into device, OS and browser info.
-      def parse_user_agent(user_agent_string)
-        raise ArgumentError, "user_agent_string must not be empty" if user_agent_string.to_s.strip.empty?
-        Models::UserAgentResponse.new(
-          @http.get("user-agent-info", { userAgentRaw: user_agent_string })
-        )
+      private
+
+      def one_positional(positional, keyword_value, name)
+        if positional.length > 1 || (positional.any? && !keyword_value.nil?)
+          raise ConfigurationError, "#{name} must be passed once"
+        end
+        return positional.first unless positional.empty?
+
+        keyword_value
       end
     end
   end

@@ -1,0 +1,27 @@
+PATH
+  remote: .
+  specs:
+    bigdatacloud (2.0.0)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    drb (2.3.0)
+    minitest (6.1.0)
+      drb (~> 2.0)
+      prism (>= 1.5, < 3)
+    prism (2.2.0)
+    prism (2.2.0-x86_64-linux-gnu)
+    webrick (1.9.2)
+
+PLATFORMS
+  ruby
+  x86_64-linux
+
+DEPENDENCIES
+  bigdatacloud!
+  minitest (~> 6.1)
+  webrick (~> 1.8)
+
+BUNDLED WITH
+  4.1.1
