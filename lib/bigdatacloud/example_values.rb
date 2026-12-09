@@ -11,5 +11,7 @@ module BigDataCloud
   EXAMPLE_EMAIL = "support@bigdatacloud.com"
   EXAMPLE_PHONE = "+61491570006"
   EXAMPLE_PHONE_COUNTRY = "au"
-  EXAMPLE_PHONE_NATIONAL = "+61491570006"
+  # Example number passed to validate_phone_by_ip. It is the international form
+  # (+61491570006), the same value as EXAMPLE_PHONE. The constant name is unchanged.
+  EXAMPLE_PHONE_NATIONAL = EXAMPLE_PHONE
 end
