@@ -23,6 +23,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - The API key is sent in the `x-bdc-key` header. The minimum Ruby version is 3.3.
 - `get_country_by_ip` returns the full country-by-IP response (`ip`, `country`, `last_updated` and the other documented fields) instead of the bare country object.
 - Optional parameters are omitted unless the caller sets them. `locality_language` is no longer sent as `en` by default.
+- The example phone number is `+61491570006` and the example country code is `au`. The same number is used for validation by IP.
 - `get_receiving_from` and `get_transit_to` default `batch_size` to 10 and `offset` to 0. Other list endpoints no longer send a default page size.
 - `get_bgp_prefixes` uses the wire parameter `isv4` and omits it unless set.
 - `ip` is optional on every endpoint that accepts it, including `get_network_by_ip` and `validate_phone_by_ip`.

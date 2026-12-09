@@ -11,7 +11,7 @@ module BigDataCloud
         @http = http
       end
 
-      # Validates a phone number in a known country. +country_code+ is the ISO code, for example "us".
+      # Validates a phone number in a known country. +country_code+ is the ISO code, for example "au".
       def validate_phone(number, country_code, locality_language: nil)
         fetch(
           "phone-number-validate",

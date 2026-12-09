@@ -343,7 +343,7 @@ class SdkTest < Minitest::Test
     assert_raises(BigDataCloud::ConfigurationError) { client.ip_geolocation.get_country_info(" ") }
     assert_raises(BigDataCloud::ConfigurationError) { client.ip_geolocation.get_asn_info("") }
     assert_raises(BigDataCloud::ConfigurationError) { client.ip_geolocation.parse_user_agent(" ") }
-    assert_raises(BigDataCloud::ConfigurationError) { client.verification.validate_phone("", "us") }
+    assert_raises(BigDataCloud::ConfigurationError) { client.verification.validate_phone("", "au") }
     assert_raises(BigDataCloud::ConfigurationError) { client.verification.verify_email(" ") }
     assert_raises(BigDataCloud::ConfigurationError) { client.reverse_geocoding.reverse_geocode(91, 0) }
     assert_raises(BigDataCloud::ConfigurationError) { client.reverse_geocoding.reverse_geocode(0, 181) }
