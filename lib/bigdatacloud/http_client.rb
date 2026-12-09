@@ -354,20 +354,27 @@ module BigDataCloud
     end
 
     def decode_success(response, path)
-      body = response.body.to_s
-      raise decode_error(response, path) if body.strip.empty?
-
-      parsed = JSON.parse(body)
-      raise decode_error(response, path) if parsed.nil?
+      parsed = parse_json(response.body.to_s)
+      # Raise outside the parser rescue. Raising inside it would keep the
+      # JSON::ParserError as #cause, and that message includes the raw body.
+      raise decode_error(response, path) unless parsed.is_a?(Hash)
 
       parsed
+    end
+
+    # Returns the parsed value, or nil when the body is empty or not JSON.
+    # The parser error is discarded so it cannot become another error's cause.
+    def parse_json(body)
+      return nil if body.strip.empty?
+
+      JSON.parse(body)
     rescue JSON::ParserError
-      raise decode_error(response, path)
+      nil
     end
 
     def decode_error(response, path)
       Error.new(
-        "Could not decode the response from '#{path}'. The body was not valid JSON.",
+        "Could not decode the response from '#{path}'. The body was not a JSON object.",
         kind: "Server",
         status_code: response.code.to_i,
         path: path,
@@ -425,13 +432,11 @@ module BigDataCloud
     def extract_description(body)
       return nil if body.nil? || body.empty?
 
-      parsed = JSON.parse(body)
+      parsed = parse_json(body)
       return nil unless parsed.is_a?(Hash)
 
       value = parsed["description"]
       value.is_a?(String) && !value.empty? ? value : nil
-    rescue JSON::ParserError
-      nil
     end
 
     def classify(code, description)

@@ -740,6 +740,33 @@ class SdkTest < Minitest::Test
         error = assert_raises(BigDataCloud::Error) { client_for(base).ip_geolocation.get }
         assert_equal "Server", error.kind, body.inspect
         assert_equal 200, error.status_code
+        assert_nil error.cause
+      end
+    end
+  end
+
+  def test_a_non_object_success_body_is_a_server_error
+    ["[1,2]", '"x"', "42", "true", "null"].each do |body|
+      with_server(->(*) { [200, body] }) do |base, _captured|
+        error = assert_raises(BigDataCloud::Error) { client_for(base).ip_geolocation.get }
+        assert_equal "Server", error.kind, body
+        assert_equal 200, error.status_code
+        assert_nil error.cause
+        refute_includes error.message, body
+      end
+    end
+  end
+
+  def test_a_decode_failure_does_not_leak_the_key_through_cause
+    bodies = [
+      "not json x-bdc-key: #{KEY}",
+      "see #{KEY} in this text"
+    ]
+    bodies.each do |body|
+      with_server(->(*) { [200, body] }) do |base, _captured|
+        error = assert_raises(BigDataCloud::Error) { client_for(base).ip_geolocation.get }
+        assert_equal "Server", error.kind
+        assert_no_key_in_error_chain(error)
       end
     end
   end
@@ -984,6 +1011,20 @@ class SdkTest < Minitest::Test
       server.close
       thread.join(1)
     end
+  end
+
+  def assert_no_key_in_error_chain(error)
+    refute_includes error.message, KEY
+    refute_includes error.inspect, KEY
+    refute_includes error.full_message, KEY
+    cause = error.cause
+    while cause
+      refute_includes cause.message, KEY
+      refute_includes cause.inspect, KEY
+      refute_includes cause.full_message, KEY
+      cause = cause.cause
+    end
+    assert_nil error.cause
   end
 
   private

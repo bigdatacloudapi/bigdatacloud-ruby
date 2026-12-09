@@ -117,7 +117,7 @@ puts "#{place.locality}, #{place.country_name}"
 | `AccessDenied` | Any other HTTP 403 |
 | `NotFound` | HTTP 404 |
 | `InvalidRequest` | HTTP 400, 401, 405, 429 and any other 4xx except 403 and 404, including an IP address the server rejects |
-| `Server` | Any HTTP 5xx after retries; an unexpected redirect (HTTP 3xx), which is not retried and does not forward the API key; or a 2xx body that is empty, `null` or not JSON |
+| `Server` | Any HTTP 5xx after retries; an unexpected redirect (HTTP 3xx), which is not retried and does not forward the API key; or a 2xx body that is empty, not JSON, or not a JSON object |
 | `Network` | The connection failed, or the whole attempt timed out |
 
 ```ruby

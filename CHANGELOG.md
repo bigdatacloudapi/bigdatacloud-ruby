@@ -63,6 +63,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - An interrupted request, or a client used after `fork`, cannot return another request's response.
 - The timeout covers the whole attempt, including reading the response body.
 - `inspect` and `pretty_print` omit the API key. Error text replaces the key with `[redacted]`.
+- A success body that is empty, not JSON, or not a JSON object is a Server error. The message does not repeat the body.
+- A decode failure does not keep the parser error as its cause, so the API key cannot leak through that exception.
 
 ## [1.0.1] - 2026-07-30
 
