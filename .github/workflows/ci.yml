@@ -62,10 +62,14 @@ jobs:
   live:
     name: Live API
     runs-on: ubuntu-latest
+    # Pull requests, including those from forks, do not run live tests.
+    # Repo and org secrets are unavailable on fork PRs.
     if: >-
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    env:
+      BIGDATACLOUD_API_KEY: ${{ secrets.BIGDATACLOUD_API_KEY }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,12 +78,11 @@ jobs:
         with:
           ruby-version: "3.4"
           bundler-cache: true
-      - name: Live tests
-        env:
-          BIGDATACLOUD_API_KEY: ${{ secrets.BIGDATACLOUD_API_KEY }}
+      - name: Require BIGDATACLOUD_API_KEY
         run: |
-          if [ -z "${BIGDATACLOUD_API_KEY}" ]; then
-            echo "BIGDATACLOUD_API_KEY is not configured; skipping live tests."
-            exit 0
+          if [ -z "${BIGDATACLOUD_API_KEY//[[:space:]]/}" ]; then
+            echo "::error::BIGDATACLOUD_API_KEY is missing or empty. Live API tests are required on schedule, workflow_dispatch, and pushes to main. Configure the secret (for example as an organization or repository Actions secret) and re-run this workflow."
+            exit 1
           fi
-          bundle exec ruby -w -Ilib spec/sdk_spec.rb
+      - name: Live tests
+        run: bundle exec ruby -w -Ilib spec/sdk_spec.rb
